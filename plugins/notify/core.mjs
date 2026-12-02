@@ -46,7 +46,7 @@ function email(value) {
 function url(value) {
   let target;
   try { target = new URL(text(value, 4096)); } catch { reject('invalid-config'); }
-  if (target.protocol !== 'https:' || (target.port && target.port !== '443') || target.username || target.password || target.hash || isIP(target.hostname) || !/^[a-z0-9.-]+$/i.test(target.hostname) || target.hostname.endsWith('.')) reject('invalid-config');
+  if (target.protocol !== 'https:' || (target.port && target.port !== '443') || target.username || target.password || target.hash || isIP(target.hostname) || !/^[a-z0-9.-]+$/i.test(target.hostname) || target.hostname.startsWith('.') || target.hostname.endsWith('.') || target.hostname.includes('..')) reject('invalid-config');
   return target;
 }
 export function normalizeExternalEndpoint(value, allowHosts) {

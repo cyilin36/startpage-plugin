@@ -1,6 +1,6 @@
 # Push Lite 通知扩展
 
-`ext-notify-push-lite` 为[通知渠道](../notify/README.md)增加一个 AstrBot 文本推送目标。它依赖 `ext-notify`，不提供独立发送接口。
+`ext-notify-push-lite` 是适用于 Startpage 1.3.0+ 的纯服务端扩展插件，为[通知渠道](../notify/README.md)增加 AstrBot 文本推送目标。它依赖 `ext-notify`，不提供独立发送接口。
 
 ## 准备
 
@@ -13,6 +13,6 @@
 1. 进入「设置 → 插件设置 → Push Lite 通知扩展」，填写推送地址（如 `https://push.example.com/send`）、允许的主机名（如 `push.example.com`）、API 令牌和目标会话 ID，点击「保存」。
 2. 在「插件设置 → 通知」中添加名为 `bot` 的目标，选择「AstrBot Push Lite」预设并保存。
 
-表单数据保存在 Startpage 插件设置中，API 令牌会随设置导出。无需填写「后端配置」JSON 编辑器。
+API 令牌已标记为敏感字段，单独保存在服务端敏感配置中，**不会进入页面状态或随设置导出**；将设置导入新实例后，需重新填写 API 令牌。
 
 按[通知渠道的发送方式](../notify/README.md#发送通知)调用，指定 `profile: 'bot'` 即可。返回成功表示 Push Lite 已将消息入队，不代表聊天平台已送达。

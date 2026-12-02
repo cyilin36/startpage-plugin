@@ -1,6 +1,6 @@
 # Startpage 插件仓库
 
-适用于 [Startpage](https://github.com/cyilin36/startpage) 的多插件集合仓库，收录各类可按需独立安装的插件。
+适用于 [Startpage](https://github.com/cyilin36/startpage)（1.3.0 及以上版本）的多插件集合仓库，收录各类可按需独立安装的插件。
 
 ## 插件目录
 
