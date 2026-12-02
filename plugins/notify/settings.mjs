@@ -1,6 +1,5 @@
 import { failure } from './core.mjs';
 
-const profileName = /^[a-z][a-z0-9-]{0,47}$/;
 const mailPresets = new Set(['resend', 'brevo', 'postmark']);
 const signedPresets = new Set(['feishu', 'dingtalk']);
 const genericPresets = new Set(['generic-json', 'generic-text']);
@@ -33,14 +32,13 @@ export const settingsSchema = {
           label: '目标列表',
           itemLabel: '目标',
           fields: [
-            { key: 'name', type: 'text', label: '目标名称', required: true, maxLength: 48, pattern: '^[a-z][a-z0-9-]{0,47}$', placeholder: '例如 mail' },
+            { key: 'name', type: 'text', label: '目标名称', required: true, placeholder: '例如 mail 或 飞书通知' },
             { key: 'preset', type: 'select', label: '渠道预设', options: presetOptions },
-            { key: 'url', type: 'text', label: 'Webhook 地址（机器人与通用 Webhook）', maxLength: 4096, placeholder: 'https://…', secret: true },
-            { key: 'token', type: 'text', label: 'API 密钥（邮件必填，通用 Webhook 可选）', maxLength: 4096, secret: true },
-            { key: 'secret', type: 'text', label: '签名密钥（飞书、钉钉可选）', maxLength: 4096, secret: true },
-            { key: 'from', type: 'text', label: '发件邮箱（邮件）', maxLength: 254, placeholder: 'notify@example.com' },
-            { key: 'to', type: 'textarea', label: '收件邮箱（邮件，逗号或换行分隔）', maxLength: 2600, rows: 2 },
-            { key: 'allowHosts', type: 'text', label: '允许的主机名（通用 Webhook，逗号分隔）', maxLength: 5120, placeholder: 'hook.example.com' },
+            { key: 'url', type: 'text', label: 'Webhook 地址（机器人与通用 Webhook）', placeholder: 'http:// 或 https://…', secret: true },
+            { key: 'token', type: 'text', label: 'API 密钥（邮件必填，通用 Webhook 可选）', secret: true },
+            { key: 'secret', type: 'text', label: '签名密钥（飞书、钉钉可选）', secret: true },
+            { key: 'from', type: 'text', label: '发件邮箱（邮件）', placeholder: 'notify@example.com' },
+            { key: 'to', type: 'textarea', label: '收件邮箱（邮件，逗号或换行分隔）', rows: 2 },
           ],
         },
         {
@@ -57,8 +55,8 @@ export const settingsSchema = {
       id: 'access',
       title: '调用授权',
       fields: [
-        { key: 'delivery.allowInProcess', type: 'boolean', label: '允许其他后端插件发送', default: false },
-        { key: 'delivery.allowBrowser', type: 'boolean', label: '允许通过 HTTP 接口发送', description: '仅在 Startpage 已设置登录密码时启用。', default: false },
+        { key: 'delivery.allowInProcess', type: 'boolean', label: '允许其他后端插件发送', default: true },
+        { key: 'delivery.allowBrowser', type: 'boolean', label: '允许通过 HTTP 接口发送', default: true },
       ],
     },
   ],
@@ -69,8 +67,8 @@ function invalid() {
   throw Object.assign(new Error(error), { code });
 }
 
-function object(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function list(value) {
@@ -80,16 +78,18 @@ function list(value) {
 
 export function readDeliveryConfig(settings) {
   if (settings === undefined) return {};
-  if (!object(settings)) invalid();
+  if (!isObject(settings)) invalid();
   if (!Object.hasOwn(settings, 'delivery')) return {};
   const { delivery } = settings;
-  if (!object(delivery)) invalid();
+  if (!isObject(delivery)) invalid();
   const targets = delivery.targets ?? [];
-  if (!Array.isArray(targets) || targets.length > 30) invalid();
+  if (!Array.isArray(targets)) invalid();
 
   const profiles = {};
   for (const row of targets) {
-    if (!object(row) || typeof row.name !== 'string' || !profileName.test(row.name) || Object.hasOwn(profiles, row.name)) invalid();
+    if (!isObject(row) || typeof row.name !== 'string') invalid();
+    const name = row.name.trim();
+    if (!name || Object.hasOwn(profiles, name)) invalid();
     const { preset } = row;
     const target = { preset };
     if (mailPresets.has(preset)) {
@@ -98,20 +98,21 @@ export function readDeliveryConfig(settings) {
       target.to = list(row.to);
     } else if (preset !== 'push-lite') {
       target.url = row.url;
-      if (signedPresets.has(preset) && row.secret !== undefined && row.secret !== '') target.secret = row.secret;
-      if (genericPresets.has(preset)) {
-        target.allowHosts = list(row.allowHosts).map(host => host.toLowerCase());
-        if (row.token !== undefined && row.token !== '') target.token = row.token;
-      }
+      if (signedPresets.has(preset) && typeof row.secret === 'string' && row.secret.trim()) target.secret = row.secret;
+      if (genericPresets.has(preset) && typeof row.token === 'string' && row.token.trim()) target.token = row.token;
     }
-    profiles[row.name] = target;
+    profiles[name] = target;
   }
 
-  const { allowBrowser, allowInProcess, defaultProfile } = delivery;
+  const defaultProfile =
+    typeof delivery.defaultProfile === 'string' && delivery.defaultProfile.trim() && delivery.defaultProfile !== '@auto'
+      ? delivery.defaultProfile.trim()
+      : undefined;
+
   return {
     profiles,
-    allowBrowser,
-    allowInProcess,
-    defaultProfile: defaultProfile === '@auto' || defaultProfile === '' ? undefined : defaultProfile,
+    allowBrowser: delivery.allowBrowser !== false,
+    allowInProcess: delivery.allowInProcess !== false,
+    defaultProfile,
   };
 }

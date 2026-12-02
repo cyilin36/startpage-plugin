@@ -1,5 +1,4 @@
 import { channel } from 'node:diagnostics_channel';
-import { isIP } from 'node:net';
 
 // The host can install each backend into a different repository snapshot.
 const ADAPTER_CHANNEL = 'startpage.ext-notify.adapters.v1';
@@ -19,10 +18,9 @@ export const manifest = {
         title: 'AstrBot Push Lite',
         description: 'API 令牌保存在服务端敏感配置中，不会进入页面状态或普通设置导出。',
         fields: [
-          { key: 'connection.endpoint', type: 'text', label: '推送地址', maxLength: 4096, placeholder: 'https://push.example.com/send' },
-          { key: 'connection.allowHosts', type: 'text', label: '允许的主机名（逗号分隔）', maxLength: 5120, placeholder: 'push.example.com' },
-          { key: 'connection.token', type: 'text', label: 'API 令牌', maxLength: 4096, pattern: '^[\\x21-\\x7e]*$', secret: true },
-          { key: 'connection.umo', type: 'text', label: '目标会话 ID', maxLength: 1024 },
+          { key: 'connection.endpoint', type: 'text', label: '推送地址', placeholder: 'http://127.0.0.1:9966/send' },
+          { key: 'connection.token', type: 'text', label: 'API 令牌', secret: true },
+          { key: 'connection.umo', type: 'text', label: '目标会话 ID' },
         ],
       },
     ],
@@ -30,78 +28,56 @@ export const manifest = {
 };
 
 function invalid() {
-  throw Object.assign(new Error('Push Lite 配置无效，请检查推送地址、主机名、令牌和会话 ID。'), { code: 'invalid-config' });
+  throw Object.assign(new Error('Push Lite 配置无效，请检查推送地址、令牌和会话 ID。'), { code: 'invalid-config' });
 }
 
-function object(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 export function readConnectionConfig(settings) {
   if (settings === undefined) return null;
-  if (!object(settings)) invalid();
+  if (!isObject(settings)) invalid();
   if (!Object.hasOwn(settings, 'connection')) return null;
   const { connection } = settings;
-  if (!object(connection)) invalid();
-  const { endpoint = '', token = '', umo = '', allowHosts = '' } = connection;
-  if ([endpoint, token, umo, allowHosts].some(value => typeof value !== 'string')) invalid();
-  if ([endpoint, token, umo, allowHosts].every(value => !value.trim())) return null;
-  const hosts = allowHosts.split(/[,，\r\n]+/).map(host => host.trim().toLowerCase()).filter(Boolean);
-  return normalizePushLiteConfig({ endpoint: endpoint.trim(), token, umo, allowHosts: hosts });
+  if (!isObject(connection)) invalid();
+  const { endpoint = '', token = '', umo = '' } = connection;
+  if ([endpoint, token, umo].some(value => typeof value !== 'string')) invalid();
+  if ([endpoint, token, umo].every(value => !value.trim())) return null;
+  return normalizePushLiteConfig({ endpoint: endpoint.trim(), token: token.trim(), umo: umo.trim() });
 }
 
 export function normalizePushLiteConfig(input) {
-  if (!object(input) || Object.keys(input).some(key => !['endpoint', 'token', 'umo', 'allowHosts'].includes(key))) invalid();
+  if (!isObject(input)) invalid();
   if (Object.keys(input).length === 0) return null;
   let endpoint;
   try {
-    endpoint = new URL(input.endpoint);
+    endpoint = new URL(typeof input.endpoint === 'string' ? input.endpoint.trim() : '');
   } catch {
     invalid();
   }
-  if (
-    typeof input.endpoint !== 'string' ||
-    input.endpoint.length > 4096 ||
-    endpoint.protocol !== 'https:' ||
-    (endpoint.port && endpoint.port !== '443') ||
-    endpoint.username ||
-    endpoint.password ||
-    endpoint.hash ||
-    isIP(endpoint.hostname) ||
-    !/^[a-z0-9.-]+$/i.test(endpoint.hostname) ||
-    endpoint.hostname.startsWith('.') ||
-    endpoint.hostname.endsWith('.') ||
-    endpoint.hostname.includes('..')
-  ) invalid();
-  if (
-    !Array.isArray(input.allowHosts) ||
-    input.allowHosts.length < 1 ||
-    input.allowHosts.length > 20 ||
-    input.allowHosts.some(host => typeof host !== 'string' || !/^[a-z0-9.-]+$/.test(host) || isIP(host)) ||
-    !input.allowHosts.includes(endpoint.hostname)
-  ) invalid();
-  if (!endpoint.pathname.endsWith('/send') || endpoint.search) invalid();
-  if (typeof input.token !== 'string' || !/^[\x21-\x7e]{1,4096}$/.test(input.token)) invalid();
-  if (typeof input.umo !== 'string' || !input.umo.trim() || input.umo.length > 1024 || /[\u0000-\u001f\u007f]/.test(input.umo)) invalid();
-  return { endpoint, token: input.token, umo: input.umo.trim() };
+  if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') invalid();
+  const token = typeof input.token === 'string' ? input.token.trim() : '';
+  if (/[\r\n]/.test(token)) invalid();
+  const umo = typeof input.umo === 'string' ? input.umo.trim() : '';
+  if (!umo) invalid();
+  return { endpoint, token, umo };
 }
 
 function confirm(result) {
+  if (!result || result.status < 200 || result.status >= 300) return false;
+  const raw = typeof result.body === 'string' ? result.body.trim() : '';
+  if (!raw) return true;
   let data;
   try {
-    data = JSON.parse(result.body);
+    data = JSON.parse(raw);
   } catch {
-    return false;
+    return true;
   }
-  return (
-    !!data &&
-    !Array.isArray(data) &&
-    data.status === 'queued' &&
-    typeof data.message_id === 'string' &&
-    data.message_id.trim().length > 0 &&
-    data.message_id.length <= 128 &&
-    !/[\u0000-\u001f\u007f]/.test(data.message_id)
-  );
+  if (isObject(data) && data.status === 'error') {
+    return typeof data.error === 'string' && data.error ? `Push Lite 返回错误：${data.error}` : 'Push Lite 返回错误。';
+  }
+  return true;
 }
 
 export function createPushLiteBackend() {
@@ -122,18 +98,13 @@ export function createPushLiteBackend() {
               confirm,
               build(notification) {
                 if (!active) throw Object.assign(new Error('通知扩展已停止。'), { code: 'stopped' });
+                const content = notification.title ? `${notification.title}\n${notification.message}` : notification.message;
+                const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+                if (config.token) headers.Authorization = `Bearer ${config.token}`;
                 return {
                   endpoint: new URL(config.endpoint.href),
-                  headers: {
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    Authorization: `Bearer ${config.token}`,
-                  },
-                  body: JSON.stringify({
-                    content: `${notification.title || '起始页通知'}\n${notification.message}`,
-                    umo: config.umo,
-                    message_type: 'text',
-                  }),
+                  headers,
+                  body: JSON.stringify({ content, umo: config.umo, message_type: 'text' }),
                 };
               },
             }

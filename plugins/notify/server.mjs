@@ -23,49 +23,22 @@ function reply(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-function sameSite(req) {
-  if (req.headers['sec-fetch-site'] === 'cross-site') return false;
-  const origin = req.headers.origin;
-  if (!origin) return true;
-  try {
-    const parsed = new URL(origin);
-    return ['http:', 'https:'].includes(parsed.protocol) && parsed.host.toLowerCase() === req.headers.host?.toLowerCase();
-  } catch {
-    return false;
-  }
-}
-
 export async function readPayload(req) {
-  if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] ?? '')) throw new Error('invalid-request');
-  const limit = 24576;
-  const declared = req.headers['content-length'];
-  if (declared !== undefined && (!/^\d+$/.test(declared) || Number(declared) > limit)) throw new Error('invalid-request');
   return new Promise((resolve, reject) => {
-    let size = 0;
     const chunks = [];
-    const timer = setTimeout(() => finish(new Error('invalid-request')), 5000);
     function finish(error, value) {
-      clearTimeout(timer);
       req.off('data', onData);
       req.off('end', onEnd);
       req.off('aborted', onError);
       req.off('error', onError);
-      if (error) {
-        req.resume();
-        reject(error);
-      } else {
-        resolve(value);
-      }
+      if (error) reject(error);
+      else resolve(value);
     }
-    function onData(chunk) {
-      size += chunk.length;
-      if (size > limit) finish(new Error('invalid-request'));
-      else chunks.push(Buffer.from(chunk));
-    }
+    function onData(chunk) { chunks.push(Buffer.from(chunk)); }
     function onError() { finish(new Error('invalid-request')); }
     function onEnd() {
       try {
-        const content = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+        const content = Buffer.concat(chunks).toString('utf8');
         finish(null, JSON.parse(content));
       } catch {
         finish(new Error('invalid-request'));
@@ -92,10 +65,6 @@ export function createBackend(dependencies = {}) {
 
         unregister.push(ctx.route('GET', 'status', (_req, res) => reply(res, 200, notifier.status())));
         unregister.push(ctx.route('POST', 'send', async (req, res) => {
-          if (!sameSite(req)) {
-            reply(res, 403, failure('forbidden'));
-            return;
-          }
           let payload;
           try {
             payload = await readPayload(req);
@@ -110,8 +79,6 @@ export function createBackend(dependencies = {}) {
                 forbidden: 403,
                 'invalid-request': 400,
                 'not-configured': 400,
-                'rate-limit': 429,
-                busy: 429,
                 timeout: 504,
                 stopped: 503,
                 'adapter-unavailable': 503,

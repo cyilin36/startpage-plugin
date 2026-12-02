@@ -8,7 +8,7 @@
       "dir": "plugins/notify",
       "name": "通知",
       "version": "2.0.0",
-      "description": "服务端 HTTPS 邮件、Webhook 与跨插件通知接口。",
+      "description": "服务端邮件、Webhook 与跨插件通知接口。",
       "tags": ["通知", "邮件", "Webhook"]
     },
     {
