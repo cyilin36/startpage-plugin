@@ -1,0 +1,14 @@
+# Startpage 插件仓库
+
+适用于 [Startpage](https://github.com/cyilin36/startpage) 的多插件集合仓库，收录各类可按需独立安装的插件。
+
+## 插件目录
+
+| 插件 | 用途 | 前置插件 |
+| --- | --- | --- |
+| [通知渠道](plugins/notify/README.md) | 供 Startpage 和其他插件通过邮件或 Webhook 发送通知。 | 无 |
+| [Push Lite 通知扩展](plugins/notify-push-lite/README.md) | 为通知渠道增加 AstrBot 文本推送。 | 通知渠道 |
+
+## 安装
+
+在 Startpage 打开「设置 → 插件管理 → 安装插件」，粘贴本仓库的 HTTPS Git 地址，按需勾选所需插件。若插件依赖其他前置插件，请先安装并启用表中列出的前置插件。

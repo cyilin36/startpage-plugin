@@ -1,0 +1,69 @@
+# 测试文件与测试产物
+test/
+tests/
+__tests__/
+__snapshots__/
+test-results/
+playwright-report/
+coverage/
+.nyc_output/
+*.test.*
+*.spec.*
+*.tap
+
+# 临时文件、调试产物与缓存
+.artifacts/
+.tmp/
+tmp/
+temp/
+.cache/
+dist/
+build/
+out/
+*.tmp
+*.temp
+*.bak
+*.orig
+*.swp
+*.swo
+*~
+
+# 日志
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# 依赖
+node_modules/
+.pnpm-store/
+
+# 本地环境与敏感配置
+.env
+.env.*
+!.env.example
+*.local
+*.local.*
+*.pem
+*.key
+
+# 操作系统文件
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# 编辑器与本地开发工具（与项目无关）
+.vscode/
+.idea/
+.fleet/
+*.sublime-project
+*.sublime-workspace
+.cursor/
+.claude/
+.codex/
+.gemini/
+.agent/
+.antigravity/

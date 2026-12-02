@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "name": "Startpage 插件仓库",
+  "description": "适用于 Startpage 的多插件集合仓库，各插件可按需独立安装。",
+  "plugins": [
+    {
+      "id": "ext-notify",
+      "entry": "plugins/notify/index.mjs",
+      "backend": "plugins/notify/backend.mjs",
+      "name": "通知",
+      "description": "服务端 HTTPS 邮件、Webhook 与跨插件通知接口。",
+      "tags": ["通知", "邮件", "Webhook"]
+    },
+    {
+      "id": "ext-notify-push-lite",
+      "backend": "plugins/notify-push-lite/backend.mjs",
+      "name": "Push Lite 通知扩展",
+      "description": "为通知插件接入 AstrBot Push Lite 的 JSON 文本推送。",
+      "tags": ["通知", "AstrBot", "Webhook"],
+      "prerequisites": [{ "id": "ext-notify", "name": "通知" }]
+    }
+  ]
+}
