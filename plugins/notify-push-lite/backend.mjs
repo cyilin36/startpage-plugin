@@ -9,7 +9,18 @@ export const manifest = {
   description: '为通知插件提供 AstrBot Push Lite 的 JSON 文本推送适配。',
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
 };
-function invalid() { throw Object.assign(new Error('Push Lite 后端配置无效，请检查私有配置。'), { code: 'invalid-config' }); }
+function invalid() { throw Object.assign(new Error('Push Lite 配置无效，请检查推送地址、主机名、令牌和会话 ID。'), { code: 'invalid-config' }); }
+
+function readConnectionConfig(settings) {
+  if (!settings || !Object.hasOwn(settings, 'connection')) return null;
+  const { connection } = settings;
+  if (!connection || Object.getPrototypeOf(connection) !== Object.prototype) invalid();
+  const { endpoint = '', token = '', umo = '', allowHosts = '' } = connection;
+  if ([endpoint, token, umo, allowHosts].some(value => typeof value !== 'string')) invalid();
+  if ([endpoint, token, umo, allowHosts].every(value => !value.trim())) return null;
+  const hosts = allowHosts.split(/[,，\r\n]+/).map(host => host.trim().toLowerCase()).filter(Boolean);
+  return normalizePushLiteConfig({ endpoint: endpoint.trim(), token, umo, allowHosts: hosts });
+}
 export function normalizePushLiteConfig(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.getPrototypeOf(input) !== Object.prototype || Object.keys(input).some(key => !['endpoint', 'token', 'umo', 'allowHosts'].includes(key))) invalid();
   if (Object.keys(input).length === 0) return null;
@@ -33,7 +44,7 @@ export function createPushLiteBackend() {
     manifest,
     mount(ctx) {
       cleanup?.();
-      const config = normalizePushLiteConfig(ctx.config);
+      const config = readConnectionConfig(ctx.frontendConfig);
       const lifecycle = new AbortController();
       const registry = channel(ADAPTER_CHANNEL);
       let active = true;

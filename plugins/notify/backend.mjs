@@ -1,5 +1,6 @@
 import { channel } from 'node:diagnostics_channel';
 import { createNotifier, failure } from './core.mjs';
+import { readDeliveryConfig } from './settings.mjs';
 
 export const IN_PROCESS_CHANNEL = 'startpage.ext-notify.send';
 const manifest = { id: 'ext-notify', name: '通知', version: '1.0.0', identifiers: [], description: '服务端 HTTPS 邮件与 Webhook 通知。' };
@@ -44,8 +45,7 @@ export function createBackend(dependencies = {}) {
     manifest,
     mount(ctx) {
       cleanup?.();
-      // Invalid private configuration fails with a fixed message; no secret reaches host logs.
-      const notifier = createNotifier(ctx.config, dependencies);
+      const notifier = createNotifier(readDeliveryConfig(ctx.frontendConfig), dependencies);
       const unregister = [];
       const local = channel(IN_PROCESS_CHANNEL);
       let active = true;

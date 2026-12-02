@@ -9,7 +9,7 @@ const EXTENSION_PRESETS = ['push-lite'];
 export const PRESETS = Object.freeze(['resend', 'brevo', 'postmark', 'feishu', 'dingtalk', 'wecom', 'slack', 'discord', 'generic-json', 'generic-text']);
 const ID = /^[a-z][a-z0-9-]{0,47}$/;
 const MESSAGES = Object.freeze({
-  'invalid-config': '后端配置无效，请检查私有配置。',
+  'invalid-config': '通知配置无效，请检查目标和渠道参数。',
   'invalid-request': '通知参数无效。',
   forbidden: '此调用来源未获授权。',
   'not-configured': '没有匹配的通知目标。',

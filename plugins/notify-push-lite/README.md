@@ -4,27 +4,15 @@
 
 ## 准备
 
-1. 安装或更新「通知渠道」，再安装并启用「Push Lite 通知扩展」。
+1. 安装并启用「通知渠道」和「Push Lite 通知扩展」。
 2. 在 AstrBot 安装 [astrbot_plugin_push_lite](https://github.com/Raven95676/astrbot_plugin_push_lite)，获取 API 令牌，在目标会话执行 `/sid` 获取会话 ID。
 3. 使用公网 HTTPS 域名将 `/send` 反向代理到 Push Lite 的 HTTP 服务（默认端口 `9966`），保留 `Authorization` 请求头。不要将裸 HTTP 端口直接暴露到公网。
 
 ## 配置
 
-在「Push Lite 通知扩展」的**后端私有配置**中填写：
+1. 进入「设置 → 插件设置 → Push Lite 通知扩展」，填写推送地址（如 `https://push.example.com/send`）、允许的主机名（如 `push.example.com`）、API 令牌和目标会话 ID，点击「保存」。
+2. 在「插件设置 → 通知」中添加名为 `bot` 的目标，选择「AstrBot Push Lite」预设并保存。
 
-```json
-{
-  "endpoint": "https://push.example.com/send",
-  "allowHosts": ["push.example.com"],
-  "token": "YOUR_PUSH_LITE_TOKEN",
-  "umo": "YOUR_SESSION_ID"
-}
-```
-
-在「通知渠道」的后端私有配置中，将以下成员加入现有 `profiles`，保留已有的邮件及 Webhook 目标：
-
-```json
-{ "bot": { "preset": "push-lite" } }
-```
+表单数据保存在 Startpage 插件设置中，API 令牌会随设置导出。无需填写「后端配置」JSON 编辑器。
 
 按[通知渠道的发送方式](../notify/README.md#发送通知)调用，指定 `profile: 'bot'` 即可。返回成功表示 Push Lite 已将消息入队，不代表聊天平台已送达。

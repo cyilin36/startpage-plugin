@@ -13,6 +13,7 @@
     },
     {
       "id": "ext-notify-push-lite",
+      "entry": "plugins/notify-push-lite/index.mjs",
       "backend": "plugins/notify-push-lite/backend.mjs",
       "name": "Push Lite 通知扩展",
       "description": "为通知插件接入 AstrBot Push Lite 的 JSON 文本推送。",
