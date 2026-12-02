@@ -20,10 +20,10 @@ export const manifest = {
 };
 function invalid() { return { ok: false, code: 'invalid-request', error: '通知参数无效。' }; }
 export function createFrontend() {
-  let ctx, view, dispose, active = false;
+  let ctx, view, dispose, currentMount;
   const pending = new Set();
   async function call(method, request) {
-    if (!active) return { ok: false, code: 'stopped', error: '通知插件已停止。' };
+    if (!currentMount) return { ok: false, code: 'stopped', error: '通知插件已停止。' };
     if (method !== 'send' && method !== 'status') return invalid();
     let body;
     if (method === 'send') {
@@ -48,13 +48,13 @@ export function createFrontend() {
       return { ok: false, code: controller.signal.aborted ? 'cancelled' : 'backend-unavailable', error: controller.signal.aborted ? '请求已取消或超时，发送结果可能未知。' : '通知后端请求失败，请检查登录、授权及后端配置。' };
     } finally { clearTimeout(timer); pending.delete(controller); }
   }
-  function handle(envelope, action) {
-    if (!envelope || typeof envelope !== 'object') return;
+  function handle(envelope, action, mountToken) {
+    if (currentMount !== mountToken || !envelope || typeof envelope !== 'object') return;
     const method = action ? envelope.action : envelope.method;
     const respond = typeof envelope.respond === 'function' ? envelope.respond : null;
     if (!action && !respond) return;
     void call(method, envelope.request).then(result => {
-      if (!active) return;
+      if (currentMount !== mountToken) return;
       if (respond) { try { respond(result); } catch { /* Ignore caller errors. */ } }
       else if (action) ctx.toast(result.ok ? '提供商已接受通知。' : result.error, result.ok ? 'info' : 'warn');
     });
@@ -70,7 +70,9 @@ export function createFrontend() {
   return {
     manifest,
     mount(container, context) {
-      dispose?.(); active = true; ctx = context;
+      dispose?.();
+      const mountToken = {};
+      currentMount = mountToken; ctx = context;
       const doc = container.ownerDocument;
       const panel = doc.createElement('section');
       panel.style.cssText = 'pointer-events:auto;box-sizing:border-box;padding:14px;border-radius:12px;background:var(--sp-surface,#fff);color:var(--sp-text,#1f2937);box-shadow:0 4px 20px #0002;font:14px/1.5 system-ui;';
@@ -81,22 +83,21 @@ export function createFrontend() {
       const button = doc.createElement('button'); button.type = 'button'; button.textContent = '发送测试';
       const result = doc.createElement('div'); result.setAttribute('role', 'status'); result.style.cssText = 'margin-top:8px;font-size:12px';
       const clicked = async () => {
-        if (button.disabled) return;
+        if (currentMount !== mountToken || button.disabled) return;
         button.disabled = true; result.textContent = '发送中…';
         const response = await call('send', { message: input.value });
-        if (!active) return;
+        if (currentMount !== mountToken) return;
         result.textContent = response.ok ? '提供商已接受通知。' : response.error;
         button.disabled = false;
       };
       button.addEventListener('click', clicked);
       panel.append(heading, target, input, button, result); container.append(panel);
       view = { panel, target };
-      const offService = ctx.bus.on(SERVICE_EVENT, envelope => handle(envelope, false));
-      const offAction = ctx.bus.on(ACTION_EVENT, envelope => handle(envelope, true));
-      let cleaned = false;
+      const offService = ctx.bus.on(SERVICE_EVENT, envelope => handle(envelope, false, mountToken));
+      const offAction = ctx.bus.on(ACTION_EVENT, envelope => handle(envelope, true, mountToken));
       dispose = () => {
-        if (cleaned) return;
-        cleaned = true; active = false; offService(); offAction(); button.removeEventListener('click', clicked);
+        if (currentMount !== mountToken) return;
+        currentMount = undefined; offService(); offAction(); button.removeEventListener('click', clicked);
         for (const controller of pending) controller.abort(); pending.clear();
         panel.remove(); view = undefined;
       };
