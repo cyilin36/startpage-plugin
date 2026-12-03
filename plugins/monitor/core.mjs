@@ -1,0 +1,456 @@
+export const DEFAULT_REMIND_DAYS = Object.freeze([30, 7, 3, 1, 0]);
+
+export const CATEGORIES = Object.freeze({
+  vps: { label: 'VPS / 服务器', shortLabel: 'VPS' },
+  proxy: { label: '梯子 / 节点', shortLabel: '节点' },
+  ai: { label: 'AI 订阅', shortLabel: 'AI' },
+  domain: { label: '域名 / 证书', shortLabel: '域名' },
+  member: { label: '会员 / 服务', shortLabel: '会员' },
+  other: { label: '其他', shortLabel: '其他' },
+});
+
+export const CYCLES = Object.freeze({
+  none: { label: '一次性', months: 0 },
+  monthly: { label: '月付', months: 1 },
+  quarterly: { label: '季付', months: 3 },
+  semiannual: { label: '半年付', months: 6 },
+  yearly: { label: '年付', months: 12 },
+});
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+export function isLeapYear(year) {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+export function daysInMonth(year, month) {
+  switch (month) {
+    case 2:
+      return isLeapYear(year) ? 29 : 28;
+    case 4:
+    case 6:
+    case 9:
+    case 11:
+      return 30;
+    default:
+      return 31;
+  }
+}
+
+export function formatCalendarKey(year, month, day) {
+  return `${String(year).padStart(4, '0')}-${pad2(month)}-${pad2(day)}`;
+}
+
+/** Strictly parses YYYY-MM-DD calendar date without timezone shift. */
+export function parseCalendarDate(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12) return null;
+  if (day < 1 || day > daysInMonth(year, month)) return null;
+  return { year, month, day, key: formatCalendarKey(year, month, day) };
+}
+
+export function formatLocalDate(nowMs = Date.now()) {
+  const date = new Date(nowMs);
+  const year = date.getFullYear();
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  return {
+    year,
+    month,
+    day,
+    key: formatCalendarKey(year, month, day),
+    hour: date.getHours(),
+    dayOfWeek: date.getDay(),
+  };
+}
+
+export function diffCalendarDays(fromDate, toDate) {
+  const fromUtc = Date.UTC(fromDate.year, fromDate.month - 1, fromDate.day);
+  const toUtc = Date.UTC(toDate.year, toDate.month - 1, toDate.day);
+  return Math.round((toUtc - fromUtc) / 86_400_000);
+}
+
+/** Shifts calendar date by deltaMonths with end-of-month clamping. */
+export function shiftCalendarMonths(date, deltaMonths) {
+  const totalMonths = date.year * 12 + (date.month - 1) + deltaMonths;
+  const nextYear = Math.floor(totalMonths / 12);
+  const nextMonth = (((totalMonths % 12) + 12) % 12) + 1;
+  const nextDay = Math.min(date.day, daysInMonth(nextYear, nextMonth));
+  return {
+    year: nextYear,
+    month: nextMonth,
+    day: nextDay,
+    key: formatCalendarKey(nextYear, nextMonth, nextDay),
+  };
+}
+
+export function advanceExpireDate(expireDateStr, cycle) {
+  const parsed = parseCalendarDate(expireDateStr);
+  if (!parsed) return null;
+  const spec = CYCLES[cycle];
+  if (!spec || spec.months <= 0) return null;
+  return shiftCalendarMonths(parsed, spec.months).key;
+}
+
+export function parseRemindDays(raw, fallback = DEFAULT_REMIND_DAYS) {
+  const fallbackCopy = [...fallback];
+  if (raw === undefined || raw === null) return fallbackCopy;
+  if (Array.isArray(raw)) {
+    const parsed = raw
+      .map(n => (typeof n === 'number' ? Math.trunc(n) : Number.parseInt(String(n), 10)))
+      .filter(n => Number.isFinite(n) && n >= 0 && n <= 3650);
+    if (parsed.length === 0) return fallbackCopy;
+    return [...new Set(parsed)].sort((a, b) => b - a);
+  }
+  if (typeof raw !== 'string') return fallbackCopy;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallbackCopy;
+  const tokens = trimmed.split(/[\s,，、;；]+/).filter(Boolean);
+  const parsed = [];
+  for (const token of tokens) {
+    if (!/^\d+$/.test(token)) continue;
+    const value = Number.parseInt(token, 10);
+    if (Number.isFinite(value) && value >= 0 && value <= 3650) {
+      parsed.push(value);
+    }
+  }
+  if (parsed.length === 0) return fallbackCopy;
+  return [...new Set(parsed)].sort((a, b) => b - a);
+}
+
+export function safeHttpUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+export function evaluateItem(rawItem, today, defaultRemindDays = DEFAULT_REMIND_DAYS) {
+  const item = isObject(rawItem) ? rawItem : {};
+  const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : '';
+  const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : '未命名项目';
+  const category = Object.hasOwn(CATEGORIES, item.category) ? item.category : 'other';
+  const categoryInfo = CATEGORIES[category];
+  const cycle = Object.hasOwn(CYCLES, item.cycle) ? item.cycle : 'none';
+  const cycleInfo = CYCLES[cycle];
+  const expireDate = typeof item.expireDate === 'string' ? item.expireDate.trim() : '';
+  const price = typeof item.price === 'string' ? item.price.trim() : '';
+  const renewUrl = safeHttpUrl(item.renewUrl);
+  const note = typeof item.note === 'string' ? item.note.trim() : '';
+  const enabled = item.enabled !== false;
+  const remindDays = parseRemindDays(item.remindDays, defaultRemindDays);
+
+  const parsed = parseCalendarDate(expireDate);
+  const validDate = parsed !== null;
+  const daysLeft = parsed ? diffCalendarDays(today, parsed) : null;
+
+  let status;
+  let urgencyRank;
+  let statusText;
+
+  if (!enabled) {
+    status = 'disabled';
+    urgencyRank = 5;
+    statusText = '已停用';
+  } else if (!parsed) {
+    status = 'invalid';
+    urgencyRank = 4;
+    statusText = '日期无效';
+  } else if (daysLeft < 0) {
+    status = 'expired';
+    urgencyRank = 0;
+    statusText = `已过期 ${Math.abs(daysLeft)} 天`;
+  } else if (daysLeft === 0) {
+    status = 'critical';
+    urgencyRank = 1;
+    statusText = '今天到期';
+  } else if (daysLeft <= 3) {
+    status = 'critical';
+    urgencyRank = 1;
+    statusText = `${daysLeft} 天后到期`;
+  } else {
+    const maxRemind = remindDays.length > 0 ? remindDays[0] : 0;
+    const warnThreshold = Math.max(7, maxRemind);
+    if (daysLeft <= warnThreshold) {
+      status = 'warning';
+      urgencyRank = 2;
+    } else {
+      status = 'normal';
+      urgencyRank = 3;
+    }
+    statusText = `${daysLeft} 天后到期`;
+  }
+
+  let cycleStart = null;
+  let cycleTotalDays = null;
+  let progress = 0;
+
+  if (parsed && enabled) {
+    if (cycleInfo.months > 0) {
+      const prevStart = shiftCalendarMonths(parsed, -cycleInfo.months);
+      cycleStart = prevStart.key;
+      cycleTotalDays = Math.max(1, diffCalendarDays(prevStart, parsed));
+      const elapsed = diffCalendarDays(prevStart, today);
+      progress = clamp(elapsed / cycleTotalDays, 0, 1);
+    } else {
+      const horizon = Math.max(30, remindDays[0] || 30);
+      progress = clamp(1 - daysLeft / horizon, 0, 1);
+    }
+  }
+
+  return {
+    id,
+    name,
+    category,
+    categoryLabel: categoryInfo.label,
+    categoryShortLabel: categoryInfo.shortLabel,
+    expireDate,
+    validDate,
+    cycle,
+    cycleLabel: cycleInfo.label,
+    cycleMonths: cycleInfo.months,
+    price,
+    renewUrl,
+    note,
+    enabled,
+    remindDays,
+    daysLeft,
+    status,
+    urgencyRank,
+    statusText,
+    cycleStart,
+    cycleTotalDays,
+    progress,
+  };
+}
+
+export function evaluateMonitorState(config, nowMs = Date.now()) {
+  const today = formatLocalDate(nowMs);
+  const rawList = Array.isArray(config?.items?.list) ? config.items.list : [];
+  const defaultRemindDays = parseRemindDays(config?.notify?.defaultRemindDays, DEFAULT_REMIND_DAYS);
+
+  const items = rawList.map((raw, index) => {
+    const evaluated = evaluateItem(raw, today, defaultRemindDays);
+    if (!evaluated.id) {
+      evaluated.id = `item-${index + 1}`;
+    }
+    return evaluated;
+  });
+
+  items.sort((a, b) => {
+    if (a.urgencyRank !== b.urgencyRank) return a.urgencyRank - b.urgencyRank;
+    if (a.daysLeft !== b.daysLeft) {
+      if (a.daysLeft === null) return 1;
+      if (b.daysLeft === null) return -1;
+      return a.daysLeft - b.daysLeft;
+    }
+    return a.name.localeCompare(b.name, 'zh-CN');
+  });
+
+  const counts = {
+    total: items.length,
+    enabled: 0,
+    expired: 0,
+    critical: 0,
+    warning: 0,
+    urgent: 0,
+    normal: 0,
+    invalid: 0,
+    disabled: 0,
+  };
+
+  for (const item of items) {
+    if (item.enabled) counts.enabled++;
+    counts[item.status]++;
+  }
+  counts.urgent = counts.expired + counts.critical + counts.warning;
+
+  return { today, items, counts };
+}
+
+function sameNotifiedMap(a, b) {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.hasOwn(b, key)) return false;
+    const recA = a[key];
+    const recB = b[key];
+    if (!isObject(recA) || !isObject(recB)) return false;
+    if (recA.expireDate !== recB.expireDate) return false;
+    const tA = Array.isArray(recA.thresholds) ? recA.thresholds : [];
+    const tB = Array.isArray(recB.thresholds) ? recB.thresholds : [];
+    if (tA.length !== tB.length) return false;
+    for (let i = 0; i < tA.length; i++) {
+      if (tA[i] !== tB[i]) return false;
+    }
+  }
+  return true;
+}
+
+export function collectDueAlerts(evaluated, storageData) {
+  const prevNotified = isObject(storageData?.notified) ? storageData.notified : {};
+  const nextNotified = {};
+  const alerts = [];
+
+  for (const item of evaluated.items) {
+    const prev = isObject(prevNotified[item.id]) ? prevNotified[item.id] : null;
+    if (!item.enabled || !item.validDate) {
+      if (prev && typeof prev.expireDate === 'string' && Array.isArray(prev.thresholds)) {
+        nextNotified[item.id] = {
+          expireDate: prev.expireDate,
+          thresholds: prev.thresholds.map(String),
+        };
+      }
+      continue;
+    }
+
+    let tier = null;
+    let tierNum = null;
+    if (item.daysLeft < 0) {
+      tier = 'expired';
+    } else {
+      const matching = item.remindDays.filter(t => item.daysLeft <= t);
+      if (matching.length > 0) {
+        tierNum = Math.min(...matching);
+        tier = String(tierNum);
+      }
+    }
+
+    const sameExpire = prev && prev.expireDate === item.expireDate && Array.isArray(prev.thresholds);
+    const storedSet = sameExpire ? new Set(prev.thresholds.map(String)) : new Set();
+
+    if (tier === null) {
+      if (sameExpire && storedSet.size > 0) {
+        nextNotified[item.id] = {
+          expireDate: item.expireDate,
+          thresholds: [...storedSet],
+        };
+      }
+      continue;
+    }
+
+    if (!storedSet.has(tier)) {
+      alerts.push({ item, tier });
+      const nextSet = new Set(storedSet);
+      nextSet.add(tier);
+      for (const t of item.remindDays) {
+        if (tier === 'expired' || (tierNum !== null && t >= tierNum)) {
+          nextSet.add(String(t));
+        }
+      }
+      nextNotified[item.id] = {
+        expireDate: item.expireDate,
+        thresholds: [...nextSet],
+      };
+    } else {
+      nextNotified[item.id] = {
+        expireDate: item.expireDate,
+        thresholds: [...storedSet],
+      };
+    }
+  }
+
+  return {
+    alerts,
+    nextNotified,
+    changed: !sameNotifiedMap(prevNotified, nextNotified),
+  };
+}
+
+export function shouldSendDigest(notifyConfig, todayInfo, storageData) {
+  const mode = notifyConfig?.digestMode ?? 'off';
+  if (mode === 'off') return false;
+  if (mode === 'weekly' && todayInfo.dayOfWeek !== 1) return false;
+  const targetHour = Number.isFinite(notifyConfig?.digestHour) ? notifyConfig.digestHour : 9;
+  if (todayInfo.hour < targetHour) return false;
+  if (storageData?.lastDigestDate === todayInfo.key) return false;
+  return true;
+}
+
+function statusEmojiTag(status) {
+  switch (status) {
+    case 'expired':
+      return '[已过期]';
+    case 'critical':
+      return '[紧急]';
+    case 'warning':
+      return '[临期]';
+    default:
+      return '[正常]';
+  }
+}
+
+export function formatAlertNotification(alerts, todayKey) {
+  if (alerts.length === 1) {
+    const { item } = alerts[0];
+    const title = `到期提醒：${item.name}（${item.statusText}）`;
+    const parts = [
+      `项目：${item.name}（${item.categoryLabel}）`,
+      `状态：${statusEmojiTag(item.status)} ${item.statusText}`,
+      `到期日期：${item.expireDate}`,
+      `周期：${item.cycleLabel}${item.price ? ` · ${item.price}` : ''}`,
+    ];
+    if (item.renewUrl) parts.push(`续费链接：${item.renewUrl}`);
+    if (item.note) parts.push(`备注：${item.note}`);
+    return { title, message: parts.join('\n') };
+  }
+
+  const title = `到期提醒：共有 ${alerts.length} 项达到提醒阈值（${todayKey}）`;
+  const lines = alerts.map(({ item }) => {
+    const meta = [item.expireDate, item.cycleLabel, item.price].filter(Boolean).join(' · ');
+    const base = `- ${statusEmojiTag(item.status)} ${item.name}（${item.categoryShortLabel}）：${item.statusText}（${meta}）`;
+    return item.renewUrl ? `${base}\n  续费：${item.renewUrl}` : base;
+  });
+  return { title, message: lines.join('\n') };
+}
+
+export function formatSummaryNotification(evaluated) {
+  const { today, items, counts } = evaluated;
+  const active = items.filter(item => item.enabled && item.validDate);
+  const title =
+    counts.urgent > 0
+      ? `到期监控汇总：${counts.urgent} 项需关注（共 ${active.length} 项）`
+      : `到期监控汇总：全部正常（共 ${active.length} 项）`;
+
+  if (active.length === 0) {
+    return {
+      title,
+      message: `统计日期：${today.key}\n当前暂无已启用的有效监控项。`,
+    };
+  }
+
+  const header = `统计日期：${today.key} | 已过期 ${counts.expired} · 紧急 ${counts.critical} · 临期 ${counts.warning} · 正常 ${counts.normal}`;
+  const lines = active.map(item => {
+    const price = item.price ? ` · ${item.price}` : '';
+    return `- ${statusEmojiTag(item.status)} ${item.name}（${item.categoryShortLabel}）：${item.statusText}（${item.expireDate}${price}）`;
+  });
+  return {
+    title,
+    message: `${header}\n\n${lines.join('\n')}`,
+  };
+}

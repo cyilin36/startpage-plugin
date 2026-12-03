@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | [通知渠道](plugins/notify/README.md) | 供 Startpage 和其他插件通过邮件或 Webhook 发送通知。 | 无 |
 | [Push Lite 通知扩展](plugins/notify-push-lite/README.md) | 为通知渠道增加 AstrBot 文本推送。 | 通知渠道 |
+| [到期监控](plugins/monitor/README.md) | 监控服务到期时间，以台前调度卡片展示并联动通知告警。 | 通知渠道（可选） |
 
 ## 安装
 
