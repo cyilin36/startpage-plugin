@@ -1,8 +1,9 @@
-import { failure } from './core.mjs';
+import { PRESETS, failure } from './core.mjs';
 
 const mailPresets = new Set(['resend', 'brevo', 'postmark']);
 const signedPresets = new Set(['feishu', 'dingtalk']);
 const genericPresets = new Set(['generic-json', 'generic-text']);
+const allPresets = new Set([...PRESETS, 'push-lite']);
 
 const presetOptions = [
   ['resend', '邮件 · Resend'],
@@ -52,6 +53,30 @@ export const settingsSchema = {
       ],
     },
     {
+      id: 'test',
+      title: '测试通知',
+      description: '填写通知目标后可直接发送测试消息验证渠道可行性，无需先保存。',
+      fields: [
+        {
+          key: 'test.target',
+          type: 'select',
+          label: '测试目标',
+          default: '@default',
+          options: [{ value: '@default', label: '默认目标（单目标时自动选择）' }],
+          optionsSource: { key: 'delivery.targets', labelKey: 'name', valueKey: 'name' },
+        },
+        {
+          key: 'test.send',
+          type: 'action',
+          label: '发送测试',
+          buttonLabel: '发送测试消息',
+          busyLabel: '发送中…',
+          actionId: 'test-notify',
+          backendRoute: 'test',
+        },
+      ],
+    },
+    {
       id: 'access',
       title: '调用授权',
       fields: [
@@ -62,18 +87,83 @@ export const settingsSchema = {
   ],
 };
 
-function invalid() {
-  const { code, error } = failure('invalid-config');
+function fail(code, detail) {
+  const { error } = failure(code, detail);
   throw Object.assign(new Error(error), { code });
+}
+
+function invalid(detail) {
+  fail('invalid-config', detail);
 }
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function list(value) {
+function list(value, { allowArray = false } = {}) {
+  if (allowArray && Array.isArray(value)) {
+    return value.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
+  }
   if (typeof value !== 'string') invalid();
   return value.split(/[\r\n,，]+/).map(item => item.trim()).filter(Boolean);
+}
+
+function hasText(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function findFallbackRow(row, savedTargets) {
+  if (!isObject(row) || savedTargets.length === 0) return undefined;
+  if (hasText(row.id)) {
+    const byId = savedTargets.find(item => isObject(item) && item.id === row.id);
+    if (byId) return byId;
+  }
+  if (hasText(row.name)) {
+    const name = row.name.trim();
+    const byName = savedTargets.find(item => isObject(item) && typeof item.name === 'string' && item.name.trim() === name);
+    if (byName) return byName;
+  }
+  return undefined;
+}
+
+function buildProfileFromRow(row, fallbackRow, { allowToArray = false } = {}) {
+  if (!isObject(row)) invalid();
+  const { preset } = row;
+  if (typeof preset !== 'string' || !allPresets.has(preset)) invalid();
+
+  const target = { preset };
+  if (mailPresets.has(preset)) {
+    if (row.token !== undefined && typeof row.token !== 'string') invalid();
+    target.token = hasText(row.token)
+      ? row.token
+      : hasText(fallbackRow?.token)
+        ? fallbackRow.token
+        : row.token;
+    target.from = row.from;
+    target.to = list(row.to, { allowArray: allowToArray });
+    return target;
+  }
+
+  if (preset === 'push-lite') return target;
+
+  if (row.url !== undefined && typeof row.url !== 'string') invalid();
+  target.url = hasText(row.url)
+    ? row.url
+    : hasText(fallbackRow?.url)
+      ? fallbackRow.url
+      : row.url;
+
+  if (signedPresets.has(preset)) {
+    if (row.secret !== undefined && typeof row.secret !== 'string') invalid();
+    const rawSecret = row.secret === undefined ? fallbackRow?.secret : row.secret;
+    if (hasText(rawSecret)) target.secret = rawSecret;
+  }
+  if (genericPresets.has(preset)) {
+    if (row.token !== undefined && typeof row.token !== 'string') invalid();
+    const rawToken = row.token === undefined ? fallbackRow?.token : row.token;
+    if (hasText(rawToken)) target.token = rawToken;
+  }
+  return target;
 }
 
 export function readDeliveryConfig(settings) {
@@ -90,18 +180,7 @@ export function readDeliveryConfig(settings) {
     if (!isObject(row) || typeof row.name !== 'string') invalid();
     const name = row.name.trim();
     if (!name || Object.hasOwn(profiles, name)) invalid();
-    const { preset } = row;
-    const target = { preset };
-    if (mailPresets.has(preset)) {
-      target.token = row.token;
-      target.from = row.from;
-      target.to = list(row.to);
-    } else if (preset !== 'push-lite') {
-      target.url = row.url;
-      if (signedPresets.has(preset) && typeof row.secret === 'string' && row.secret.trim()) target.secret = row.secret;
-      if (genericPresets.has(preset) && typeof row.token === 'string' && row.token.trim()) target.token = row.token;
-    }
-    profiles[name] = target;
+    profiles[name] = buildProfileFromRow(row);
   }
 
   const defaultProfile =
@@ -115,4 +194,72 @@ export function readDeliveryConfig(settings) {
     allowInProcess: delivery.allowInProcess !== false,
     defaultProfile,
   };
+}
+
+function selectTargetRow(targets, selectedName) {
+  if (selectedName) {
+    const matches = targets.filter(row => isObject(row) && typeof row.name === 'string' && row.name.trim() === selectedName);
+    if (matches.length === 0) fail('not-configured', '未找到所选的测试目标，请检查目标名称。');
+    if (matches.length > 1) invalid(`存在重复的目标名称「${selectedName}」，请修改后再测试。`);
+    return matches[0];
+  }
+  if (targets.length === 1) {
+    if (!isObject(targets[0])) invalid();
+    return targets[0];
+  }
+  fail('not-configured', '当前有多个通知目标，请先在「测试目标」中选择要测试的目标。');
+}
+
+export function resolveTestTarget(payload, savedSettings) {
+  if (payload !== undefined && !isObject(payload)) fail('invalid-request');
+  const input = payload ?? {};
+  const savedTargets = Array.isArray(savedSettings?.delivery?.targets) ? savedSettings.delivery.targets : [];
+
+  if (input.target !== undefined) {
+    if (!isObject(input.target)) fail('invalid-request');
+    const row = input.target;
+    const fallbackRow = findFallbackRow(row, savedTargets);
+    const name = hasText(row.name) ? row.name.trim() : hasText(row.preset) ? row.preset.trim() : '测试目标';
+    return { name, profile: buildProfileFromRow(row, fallbackRow, { allowToArray: true }) };
+  }
+
+  if (input.draft !== undefined) {
+    if (!isObject(input.draft)) fail('invalid-request');
+    const draft = input.draft;
+    const delivery = isObject(draft.delivery) ? draft.delivery : {};
+    const targets = Array.isArray(delivery.targets) ? delivery.targets : [];
+    if (targets.length === 0) fail('not-configured', '请先至少添加一个通知目标。');
+
+    const testTarget = isObject(draft.test) && typeof draft.test.target === 'string' ? draft.test.target.trim() : '';
+    const defaultProfile = typeof delivery.defaultProfile === 'string' ? delivery.defaultProfile.trim() : '';
+    const selectedName =
+      testTarget && testTarget !== '@default'
+        ? testTarget
+        : defaultProfile && defaultProfile !== '@auto'
+          ? defaultProfile
+          : '';
+
+    const selectedRow = selectTargetRow(targets, selectedName);
+    const fallbackRow = findFallbackRow(selectedRow, savedTargets);
+    const name = hasText(selectedRow.name)
+      ? selectedRow.name.trim()
+      : hasText(selectedRow.preset)
+        ? selectedRow.preset.trim()
+        : '测试目标';
+    return { name, profile: buildProfileFromRow(selectedRow, fallbackRow) };
+  }
+
+  if (input.profile !== undefined && input.profile !== null && typeof input.profile !== 'string') {
+    fail('invalid-request');
+  }
+  if (savedTargets.length === 0) {
+    fail('not-configured', '请先配置通知目标或指定要测试的目标。');
+  }
+  const requestedProfile = typeof input.profile === 'string' ? input.profile.trim() : '';
+  const savedDefault =
+    typeof savedSettings?.delivery?.defaultProfile === 'string' ? savedSettings.delivery.defaultProfile.trim() : '';
+  const selectedName = requestedProfile || (savedDefault && savedDefault !== '@auto' ? savedDefault : '');
+  const selectedRow = selectTargetRow(savedTargets, selectedName);
+  const name = hasText(selectedRow.name) ? selectedRow.name.trim() : '测试目标';
+  return { name, profile: buildProfileFromRow(selectedRow) };
 }
