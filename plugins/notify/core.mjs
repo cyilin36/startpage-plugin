@@ -105,7 +105,13 @@ function normalizeProfile(value) {
   const label = typeof value.label === 'string' && value.label.trim() ? value.label.trim() : preset;
   const result = { preset, label };
 
-  if (EXTENSION_PRESETS.includes(preset)) return result;
+  if (EXTENSION_PRESETS.includes(preset)) {
+    for (const [k, v] of Object.entries(value)) {
+      if (k === 'preset' || k === 'label' || v === undefined) continue;
+      result[k] = v;
+    }
+    return result;
+  }
 
   if (['resend', 'brevo', 'postmark'].includes(preset)) {
     result.token = headerSecret(value.token);
@@ -172,7 +178,7 @@ function buildRequest(target, notification, now) {
   if (EXTENSION_PRESETS.includes(preset)) {
     const adapter = findAdapter(preset);
     if (!adapter) reject('adapter-unavailable');
-    const request = adapter.build(notification);
+    const request = adapter.build(notification, target);
     return {
       ...request,
       endpoint: parseHttpUrl(request.endpoint instanceof URL ? request.endpoint.href : String(request.endpoint ?? '')),

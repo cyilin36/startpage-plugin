@@ -12,7 +12,7 @@
 | 飞书、钉钉 | Webhook 地址；机器人启用签名时填写签名密钥。 |
 | 企业微信、Slack、Discord | Webhook 地址。 |
 | 通用 Webhook | Webhook 地址；可选 Bearer 令牌。 |
-| [AstrBot Push Lite](../notify-push-lite/README.md) | 在扩展中配置参数，通知目标只需选择预设。 |
+| [AstrBot Push Lite](../notify-push-lite/README.md) | 启用扩展后，直接填写推送地址、目标会话 ID（必填）和 API 令牌（可选）。 |
 
 Webhook 支持任意 `http://` 或 `https://` 地址（包括本机、内网、Docker 容器名、自定义端口或反向代理地址）。Webhook 地址、API 密钥与签名密钥已标记为敏感字段，单独保存在服务端敏感配置（`plugin-secrets`）中，**不会进入页面状态，也不会随设置导出**；将设置导入新实例后，需重新填写这些敏感字段。
 
@@ -26,5 +26,7 @@ Webhook 支持任意 `http://` 或 `https://` 地址（包括本机、内网、D
 
 请求示例：`{ profile: 'mail', title: '备份完成', message: '今日备份已保存。' }`（`title` 可省略）。
 
-- **后端插件**：默认允许其他后端插件发送（可在「调用授权」关闭），通过 Node 的 `diagnostics_channel` 向 `startpage.ext-notify.send` 发布 `{ request, respond }`。
+- **后端插件**：默认允许其他后端插件调用（可在「调用授权」关闭）：
+  - 发送通知：通过 Node 的 `diagnostics_channel` 向 `startpage.ext-notify.send` 发布 `{ request, respond }`。
+  - 读取已配置目标：向 `startpage.ext-notify.status` 发布 `{ respond }`，同步获取可用目标列表、默认目标与授权状态（不含任何敏感字段）。
 - **HTTP 客户端**：默认允许通过 HTTP 接口发送（可在「调用授权」关闭），使用 Startpage 登录会话向 `POST /api/plugins/ext-notify/backend/send` 提交 JSON 请求；可通过 `GET /api/plugins/ext-notify/backend/status` 查看可用目标与授权状态（不含敏感信息）。
