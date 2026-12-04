@@ -24,7 +24,7 @@
       "id": "ext-monitor",
       "dir": "plugins/monitor",
       "name": "到期监控",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "监控 VPS、订阅、域名等服务到期日期，以 macOS 台前调度风格在首页展示并联动通知插件告警。",
       "tags": ["监控", "到期提醒", "台前调度"],
       "prerequisites": [{ "id": "ext-notify", "name": "通知" }]

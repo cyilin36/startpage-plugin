@@ -30,7 +30,7 @@ const cycleOptions = Object.entries(CYCLES).map(([value, item]) => ({
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.0.0',
+  version: '1.0.1',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -138,6 +138,18 @@ export const manifest = {
             visibleWhen: { key: 'display.enabled', equals: true },
           },
           {
+            key: 'display.cardTheme',
+            type: 'select',
+            label: '卡片材质风格',
+            default: 'glass-dark',
+            options: [
+              { value: 'glass-dark', label: '深色毛玻璃（推荐，适配壁纸首页）' },
+              { value: 'glass-light', label: '浅色毛玻璃' },
+              { value: 'auto', label: '跟随系统明暗主题' },
+            ],
+            visibleWhen: { key: 'display.enabled', equals: true },
+          },
+          {
             key: 'display.autoHide',
             type: 'boolean',
             label: '自动隐藏（鼠标贴边呼出）',
@@ -173,12 +185,6 @@ export const manifest = {
             step: 1,
             default: 5,
             visibleWhen: { key: 'display.enabled', equals: true },
-          },
-          {
-            key: 'display.showToolbarButton',
-            type: 'boolean',
-            label: '在右上角工具栏显示快捷入口',
-            default: true,
           },
         ],
       },
@@ -393,11 +399,13 @@ function readMonitorConfig(rawConfig) {
     display: {
       enabled: rawDisplay.enabled !== false,
       dockSide: rawDisplay.dockSide === 'right' ? 'right' : 'left',
+      cardTheme: ['glass-dark', 'glass-light', 'auto'].includes(rawDisplay.cardTheme)
+        ? rawDisplay.cardTheme
+        : 'glass-dark',
       autoHide: rawDisplay.autoHide === true,
       defaultExpanded: rawDisplay.defaultExpanded === true,
       groupMode: ['auto', 'category', 'flat'].includes(rawDisplay.groupMode) ? rawDisplay.groupMode : 'auto',
       maxSlots: clampInt(rawDisplay.maxSlots, 2, 8, 5),
-      showToolbarButton: rawDisplay.showToolbarButton !== false,
     },
     notify: {
       enabled: rawNotify.enabled !== false,
@@ -405,6 +413,12 @@ function readMonitorConfig(rawConfig) {
       defaultRemindDays: parseRemindDays(rawNotify.defaultRemindDays, DEFAULT_REMIND_DAYS),
     },
   };
+}
+
+function resolveSurfaceTheme(cardTheme, hostTheme) {
+  if (cardTheme === 'glass-light') return 'glass-light';
+  if (cardTheme === 'auto') return hostTheme === 'dark' ? 'glass-dark' : 'glass-light';
+  return 'glass-dark';
 }
 
 function evaluateClientState(config, nowMs = Date.now()) {
@@ -639,22 +653,26 @@ const STAGE_CSS = `
   display: block;
 }
 .sm-root {
-  --sm-surface: rgba(255, 255, 255, 0.72);
-  --sm-surface-strong: rgba(255, 255, 255, 0.86);
-  --sm-surface-back: rgba(255, 255, 255, 0.46);
-  --sm-border: rgba(15, 23, 42, 0.12);
-  --sm-highlight: rgba(255, 255, 255, 0.75);
-  --sm-shadow: 0 18px 46px rgba(15, 23, 42, 0.16), 0 4px 14px rgba(15, 23, 42, 0.08);
-  --sm-thumb-shadow: -8px 14px 28px rgba(15, 23, 42, 0.16);
-  --sm-fg: var(--sp-fg, #1c1f24);
-  --sm-muted: var(--sp-fg-muted, #606773);
-  --sm-accent: var(--sp-accent, #3370ff);
-  --sm-accent-fg: var(--sp-accent-fg, #ffffff);
-  --sm-danger: var(--sp-danger, #d83931);
-  --sm-warning: var(--sp-warning, #d97706);
-  --sm-ok: #10b981;
-  --sm-track: rgba(15, 23, 42, 0.08);
-  --sm-pill-bg: rgba(15, 23, 42, 0.06);
+  --sm-surface: rgba(25, 23, 29, 0.54);
+  --sm-surface-hover: rgba(31, 29, 37, 0.72);
+  --sm-surface-strong: rgba(20, 21, 28, 0.92);
+  --sm-surface-back: rgba(25, 23, 29, 0.34);
+  --sm-border: rgba(255, 255, 255, 0.15);
+  --sm-border-hover: rgba(255, 255, 255, 0.3);
+  --sm-highlight: rgba(255, 255, 255, 0.16);
+  --sm-shadow: 0 28px 64px rgba(0, 0, 0, 0.56), 0 6px 20px rgba(0, 0, 0, 0.34);
+  --sm-thumb-shadow: -8px 12px 24px rgba(0, 0, 0, 0.34);
+  --sm-hover-halo: 0 0 16px 2px rgba(64, 57, 76, 0.48), -10px 16px 30px rgba(0, 0, 0, 0.44);
+  --sm-fg: #ffffff;
+  --sm-muted: rgba(255, 255, 255, 0.72);
+  --sm-accent: #5b8cff;
+  --sm-accent-fg: #ffffff;
+  --sm-danger: #ff6b63;
+  --sm-warning: #fbbf24;
+  --sm-ok: #34d399;
+  --sm-track: rgba(255, 255, 255, 0.15);
+  --sm-pill-bg: rgba(255, 255, 255, 0.11);
+  --sm-pill-bg-hover: rgba(255, 255, 255, 0.18);
   --sm-spring: cubic-bezier(0.22, 1, 0.36, 1);
 
   position: fixed;
@@ -664,17 +682,27 @@ const STAGE_CSS = `
   color: var(--sm-fg);
   z-index: 1;
 }
-.sm-root[data-theme="dark"] {
-  --sm-surface: rgba(28, 31, 38, 0.72);
-  --sm-surface-strong: rgba(32, 36, 44, 0.88);
-  --sm-surface-back: rgba(42, 46, 56, 0.54);
-  --sm-border: rgba(255, 255, 255, 0.15);
-  --sm-highlight: rgba(255, 255, 255, 0.16);
-  --sm-shadow: 0 24px 56px rgba(0, 0, 0, 0.52), 0 4px 16px rgba(0, 0, 0, 0.32);
-  --sm-thumb-shadow: -10px 16px 32px rgba(0, 0, 0, 0.48);
-  --sm-ok: #34d399;
-  --sm-track: rgba(255, 255, 255, 0.1);
-  --sm-pill-bg: rgba(255, 255, 255, 0.09);
+.sm-root[data-surface="glass-light"] {
+  --sm-surface: rgba(255, 255, 255, 0.72);
+  --sm-surface-hover: rgba(255, 255, 255, 0.86);
+  --sm-surface-strong: rgba(255, 255, 255, 0.92);
+  --sm-surface-back: rgba(255, 255, 255, 0.46);
+  --sm-border: rgba(15, 23, 42, 0.12);
+  --sm-border-hover: rgba(15, 23, 42, 0.22);
+  --sm-highlight: rgba(255, 255, 255, 0.8);
+  --sm-shadow: 0 18px 46px rgba(15, 23, 42, 0.16), 0 4px 14px rgba(15, 23, 42, 0.08);
+  --sm-thumb-shadow: -8px 14px 28px rgba(15, 23, 42, 0.16);
+  --sm-hover-halo: -10px 18px 34px rgba(15, 23, 42, 0.22);
+  --sm-fg: #1c1f24;
+  --sm-muted: #5a6270;
+  --sm-accent: #3370ff;
+  --sm-accent-fg: #ffffff;
+  --sm-danger: #d83931;
+  --sm-warning: #d97706;
+  --sm-ok: #10b981;
+  --sm-track: rgba(15, 23, 42, 0.09);
+  --sm-pill-bg: rgba(15, 23, 42, 0.06);
+  --sm-pill-bg-hover: rgba(15, 23, 42, 0.12);
 }
 
 /* Status color tokens */
@@ -706,22 +734,22 @@ const STAGE_CSS = `
   backdrop-filter: blur(18px) saturate(160%);
   -webkit-backdrop-filter: blur(18px) saturate(160%);
   padding: 0;
-  width: 8px;
-  height: 58px;
+  width: 10px;
+  height: 64px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   box-shadow: var(--sm-thumb-shadow);
   transition: width 0.25s var(--sm-spring), height 0.25s var(--sm-spring), opacity 0.25s ease;
-  opacity: 0.78;
+  opacity: 0.88;
 }
 .sm-root[data-dock="left"] .sm-grabber { border-left: none; border-radius: 0 999px 999px 0; }
 .sm-root[data-dock="right"] .sm-grabber { border-right: none; border-radius: 999px 0 0 999px; }
 .sm-edge-sensor:hover .sm-grabber,
 .sm-grabber:focus-visible {
-  width: 12px;
-  height: 74px;
+  width: 14px;
+  height: 78px;
   opacity: 1;
 }
 .sm-grabber-dot {
@@ -737,21 +765,21 @@ const STAGE_CSS = `
   top: 50%;
   display: flex;
   flex-direction: column;
-  gap: 13px;
-  padding: 12px 6px;
+  gap: 11px;
+  padding: 12px 4px;
   max-height: calc(100vh - 80px);
-  perspective: 960px;
+  perspective: 840px;
   transform-style: preserve-3d;
   pointer-events: none;
   z-index: 3;
   transition: transform 0.42s var(--sm-spring), opacity 0.3s ease;
 }
 .sm-root[data-dock="left"] .sm-strip {
-  left: 14px;
+  left: 10px;
   transform: translate3d(0, -50%, 0);
 }
 .sm-root[data-dock="right"] .sm-strip {
-  right: 14px;
+  right: 10px;
   transform: translate3d(0, -50%, 0);
 }
 .sm-root[data-dock="left"][data-collapsed="true"] .sm-strip {
@@ -766,11 +794,19 @@ const STAGE_CSS = `
 /* Thumbnail Slot */
 .sm-slot {
   position: relative;
-  width: 158px;
-  height: 76px;
+  width: clamp(120px, 10.5vw, 146px);
+  height: 68px;
   transform-style: preserve-3d;
   pointer-events: auto;
   transition: transform 0.42s var(--sm-spring), opacity 0.32s ease;
+}
+.sm-slot.is-empty {
+  height: 58px;
+  opacity: 0.9;
+}
+.sm-slot.is-empty:hover,
+.sm-slot.is-empty:focus-within {
+  opacity: 1;
 }
 .sm-root[data-collapsed="true"] .sm-slot {
   pointer-events: none;
@@ -790,11 +826,11 @@ const STAGE_CSS = `
 
 .sm-root[data-dock="left"] .sm-slot {
   transform-origin: left center;
-  transform: rotateY(15deg) translateZ(0);
+  transform: rotateY(18deg) translateZ(0);
 }
 .sm-root[data-dock="right"] .sm-slot {
   transform-origin: right center;
-  transform: rotateY(-15deg) translateZ(0);
+  transform: rotateY(-18deg) translateZ(0);
 }
 .sm-root[data-dock="left"] .sm-stack-back-1 { transform: translate3d(5px, -5px, -10px); opacity: 0.78; }
 .sm-root[data-dock="left"] .sm-stack-back-2 { transform: translate3d(10px, -10px, -20px); opacity: 0.48; }
@@ -820,10 +856,10 @@ const STAGE_CSS = `
   opacity: 0.48;
 }
 .sm-root[data-dock="left"] .sm-slot.is-staged {
-  transform: rotateY(18deg) translate3d(-4px, 0, -14px) scale(0.88);
+  transform: rotateY(20deg) translate3d(-4px, 0, -14px) scale(0.88);
 }
 .sm-root[data-dock="right"] .sm-slot.is-staged {
-  transform: rotateY(-18deg) translate3d(4px, 0, -14px) scale(0.88);
+  transform: rotateY(-20deg) translate3d(4px, 0, -14px) scale(0.88);
 }
 .sm-root[data-dock="left"] .sm-slot.is-staged:hover {
   opacity: 0.9;
@@ -844,7 +880,7 @@ const STAGE_CSS = `
   background: var(--sm-surface);
   backdrop-filter: blur(22px) saturate(165%);
   -webkit-backdrop-filter: blur(22px) saturate(165%);
-  padding: 9px 11px 10px;
+  padding: 8px 10px 9px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -854,11 +890,17 @@ const STAGE_CSS = `
   font: inherit;
   outline: none;
   overflow: hidden;
-  transition: border-color 0.2s ease, background 0.2s ease;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.22s ease;
+}
+.sm-slot:hover .sm-thumb-btn,
+.sm-slot:focus-within .sm-thumb-btn {
+  background: var(--sm-surface-hover);
+  border-color: var(--sm-border-hover);
+  box-shadow: inset 0 1px 0 var(--sm-highlight), var(--sm-hover-halo);
 }
 .sm-thumb-btn:focus-visible {
   border-color: var(--sm-accent);
-  box-shadow: 0 0 0 2px var(--sm-accent), var(--sm-thumb-shadow);
+  box-shadow: 0 0 0 2px var(--sm-accent), var(--sm-hover-halo);
 }
 .sm-slot.is-staged .sm-thumb-btn {
   border-color: var(--tone, var(--sm-accent));
@@ -964,8 +1006,8 @@ const STAGE_CSS = `
   border-radius: 20px;
   border: 1px solid var(--sm-border);
   background: var(--sm-surface-strong);
-  backdrop-filter: blur(30px) saturate(175%);
-  -webkit-backdrop-filter: blur(30px) saturate(175%);
+  backdrop-filter: blur(36px) saturate(180%);
+  -webkit-backdrop-filter: blur(36px) saturate(180%);
   box-shadow: inset 0 1px 0 var(--sm-highlight), var(--sm-shadow);
   overflow: hidden;
   will-change: transform, opacity;
@@ -1031,6 +1073,7 @@ const STAGE_CSS = `
 }
 .sm-icon-btn:hover {
   color: var(--sm-fg);
+  background: var(--sm-pill-bg-hover);
   border-color: var(--sm-border);
 }
 .sm-icon-btn.is-active {
@@ -1254,7 +1297,10 @@ const STAGE_CSS = `
   gap: 5px;
   transition: transform 0.18s var(--sm-spring), border-color 0.18s ease, opacity 0.18s ease;
 }
-.sm-btn:hover { border-color: var(--sm-accent); }
+.sm-btn:hover {
+  border-color: var(--sm-accent);
+  background: var(--sm-pill-bg-hover);
+}
 .sm-btn:active { transform: scale(0.97); }
 .sm-btn:disabled { opacity: 0.55; cursor: default; transform: none; }
 .sm-btn-primary {
@@ -1288,10 +1334,21 @@ const STAGE_CSS = `
   color: var(--sm-muted);
 }
 
+@media (max-width: 1180px) {
+  .sm-slot {
+    width: 114px;
+    height: 64px;
+  }
+  .sm-slot.is-empty {
+    height: 54px;
+  }
+}
+
 @media (max-width: 720px) {
   .sm-root[data-dock="left"] .sm-strip { left: 8px; gap: 9px; }
   .sm-root[data-dock="right"] .sm-strip { right: 8px; gap: 9px; }
-  .sm-slot { width: 124px; height: 64px; }
+  .sm-slot { width: 112px; height: 60px; }
+  .sm-slot.is-empty { height: 52px; }
   .sm-root[data-dock="left"] .sm-stage-wrap,
   .sm-root[data-dock="right"] .sm-stage-wrap {
     padding: 16px;
@@ -1328,15 +1385,14 @@ export function createMonitorFrontend() {
   let styleEl = null;
 
   let backendSummary = null;
+  let currentHostTheme = 'light';
   let stagedSlotId = null;
   let stagedItemId = null;
   let overviewMode = false;
-  let forceStageOpen = false;
   let peekVisible = false;
   let peekTimer = null;
   let renewingId = null;
   let refreshing = false;
-  let unregisterAction = null;
   let lastClickRect = null;
   let closeAnim = null;
   let closeTimer = null;
@@ -1397,56 +1453,28 @@ export function createMonitorFrontend() {
     }
   }
 
+  const NARROW_AUTO_HIDE_PX = 1380;
+  function isEffectiveAutoHide(display) {
+    if (display.autoHide) return true;
+    const w = rootEl?.ownerDocument?.defaultView?.innerWidth;
+    return typeof w === 'number' && w > 0 && w < NARROW_AUTO_HIDE_PX;
+  }
+
   function syncVisibilityAttributes() {
     if (!rootEl) return;
     const display = getDisplay();
     const stripVisible = display.enabled;
-    const stageOpen = stagedSlotId !== null && (stripVisible || forceStageOpen);
-    const collapsed = display.autoHide && !peekVisible && !stageOpen;
+    const stageOpen = stagedSlotId !== null && stripVisible;
+    const effectiveAutoHide = isEffectiveAutoHide(display);
+    const collapsed = effectiveAutoHide && !peekVisible && !stageOpen;
 
     rootEl.dataset.dock = display.dockSide;
+    rootEl.dataset.surface = resolveSurfaceTheme(display.cardTheme, currentHostTheme);
     rootEl.dataset.collapsed = collapsed ? 'true' : 'false';
     if (stripEl) stripEl.hidden = !stripVisible;
-    if (sensorEl) sensorEl.hidden = !stripVisible || !display.autoHide;
+    if (sensorEl) sensorEl.hidden = !stripVisible || !effectiveAutoHide;
     if (stageWrapEl) stageWrapEl.hidden = !stageOpen;
-    syncToolbarAction();
     scheduleWorkAreaReport();
-  }
-
-  function syncToolbarAction() {
-    if (!currentCtx?.actions) return;
-    const display = getDisplay();
-    if (!display.showToolbarButton) {
-      if (unregisterAction) {
-        unregisterAction();
-        unregisterAction = null;
-      }
-      return;
-    }
-    const evaluated = getEvaluated();
-    const badge =
-      evaluated.counts.urgent > 0
-        ? String(evaluated.counts.urgent)
-        : evaluated.counts.enabled > 0
-          ? String(evaluated.counts.enabled)
-          : undefined;
-    const isOpen = stagedSlotId !== null;
-    unregisterAction = currentCtx.actions.register({
-      id: 'toggle-stage',
-      label: '到期监控',
-      description: evaluated.counts.urgent > 0 ? `${evaluated.counts.urgent} 项即将到期或已过期` : '打开台前调度到期看板',
-      placements: ['toolbar'],
-      active: isOpen,
-      ...(badge ? { badge } : {}),
-      onClick: () => {
-        if (!active) return;
-        if (stagedSlotId !== null) {
-          closeStage();
-        } else {
-          openDefaultOrFirstSlot();
-        }
-      },
-    });
   }
 
   function scheduleWorkAreaReport() {
@@ -1471,24 +1499,6 @@ export function createMonitorFrontend() {
       }
       currentCtx.reportWorkArea(null);
     });
-  }
-
-  function openDefaultOrFirstSlot() {
-    cancelClosing();
-    const evaluated = getEvaluated();
-    const display = getDisplay();
-    const slots = buildStageSlots(evaluated.items, display);
-    forceStageOpen = true;
-    overviewMode = false;
-    if (slots.length > 0) {
-      stagedSlotId = slots[0].id;
-      stagedItemId = slots[0].lead.id;
-    } else {
-      stagedSlotId = '__empty__';
-      stagedItemId = null;
-    }
-    render();
-    animateStageEntrance(null);
   }
 
   function animateStageEntrance(sourceRect) {
@@ -1537,7 +1547,6 @@ export function createMonitorFrontend() {
       stagedSlotId = null;
       stagedItemId = null;
       overviewMode = false;
-      forceStageOpen = false;
       lastClickRect = null;
       render();
     };
@@ -1651,7 +1660,7 @@ export function createMonitorFrontend() {
 
     if (slots.length === 0) {
       const slotEl = doc.createElement('div');
-      slotEl.className = `sm-slot${stagedSlotId === '__empty__' ? ' is-staged' : ''}`;
+      slotEl.className = `sm-slot is-empty${stagedSlotId === '__empty__' ? ' is-staged' : ''}`;
       slotEl.dataset.status = 'normal';
 
       const btn = doc.createElement('button');
@@ -1666,24 +1675,23 @@ export function createMonitorFrontend() {
       const dot = doc.createElement('i');
       dot.className = 'sm-dot';
       cat.append(dot, doc.createTextNode('到期监控'));
-      top.append(cat);
+      const addPill = doc.createElement('span');
+      addPill.className = 'sm-stack-count';
+      addPill.textContent = '+';
+      top.append(cat, addPill);
 
       const mid = doc.createElement('div');
       mid.className = 'sm-thumb-mid';
       const name = doc.createElement('span');
       name.className = 'sm-thumb-name';
-      name.textContent = evaluated.counts.total > 0 ? '全部已停用' : '点击添加监控项';
+      name.textContent = evaluated.counts.total > 0 ? '全部已停用' : '添加监控项';
       mid.append(name);
 
-      const bar = doc.createElement('div');
-      bar.className = 'sm-thumb-bar';
-      const fill = doc.createElement('i');
-      fill.style.width = '24%';
-      bar.append(fill);
-
-      btn.append(top, mid, bar);
+      btn.append(top, mid);
       btn.addEventListener('click', () => {
-        if (stagedSlotId === '__empty__') {
+        const wasClosing = Boolean(closeAnim || closeTimer);
+        cancelClosing();
+        if (!wasClosing && stagedSlotId === '__empty__') {
           closeStage();
         } else {
           lastClickRect = btn.getBoundingClientRect();
@@ -2110,7 +2118,8 @@ export function createMonitorFrontend() {
 
       rootEl = doc.createElement('div');
       rootEl.className = 'sm-root';
-      rootEl.dataset.theme = ctx.theme?.get?.() || 'light';
+      currentHostTheme = ctx.theme?.get?.() || 'light';
+      rootEl.dataset.theme = currentHostTheme;
 
       sensorEl = doc.createElement('div');
       sensorEl.className = 'sm-edge-sensor';
@@ -2169,14 +2178,20 @@ export function createMonitorFrontend() {
           closeStage();
         }
       };
-      const onResize = () => scheduleWorkAreaReport();
+      const onResize = () => {
+        syncVisibilityAttributes();
+      };
 
       doc.addEventListener('pointerdown', onDocPointerDown);
       doc.addEventListener('keydown', onKeyDown);
       doc.defaultView?.addEventListener('resize', onResize);
 
       const offTheme = ctx.theme?.onChange?.(theme => {
-        if (rootEl) rootEl.dataset.theme = theme;
+        currentHostTheme = theme || 'light';
+        if (rootEl) {
+          rootEl.dataset.theme = currentHostTheme;
+          syncVisibilityAttributes();
+        }
       });
 
       cleanups = [
@@ -2204,8 +2219,9 @@ export function createMonitorFrontend() {
       if (!active) return;
       currentCtx = ctx;
       backendSummary = null;
-      if (rootEl && ctx.theme?.get) {
-        rootEl.dataset.theme = ctx.theme.get();
+      if (ctx.theme?.get) {
+        currentHostTheme = ctx.theme.get();
+        if (rootEl) rootEl.dataset.theme = currentHostTheme;
       }
       render();
       void fetchSummary({ silent: true });
@@ -2216,10 +2232,6 @@ export function createMonitorFrontend() {
       clearPeekTimer();
       abortController?.abort();
       abortController = null;
-      if (unregisterAction) {
-        unregisterAction();
-        unregisterAction = null;
-      }
       for (const fn of cleanups.splice(0)) {
         try {
           fn();
@@ -2237,10 +2249,10 @@ export function createMonitorFrontend() {
       stageCardEl = null;
       styleEl = null;
       backendSummary = null;
+      currentHostTheme = 'light';
       stagedSlotId = null;
       stagedItemId = null;
       overviewMode = false;
-      forceStageOpen = false;
       peekVisible = false;
       currentCtx = null;
     },

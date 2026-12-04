@@ -111,6 +111,18 @@ export const settingsSchema = {
           visibleWhen: { key: 'display.enabled', equals: true },
         },
         {
+          key: 'display.cardTheme',
+          type: 'select',
+          label: '卡片材质风格',
+          default: 'glass-dark',
+          options: [
+            { value: 'glass-dark', label: '深色毛玻璃（推荐，适配壁纸首页）' },
+            { value: 'glass-light', label: '浅色毛玻璃' },
+            { value: 'auto', label: '跟随系统明暗主题' },
+          ],
+          visibleWhen: { key: 'display.enabled', equals: true },
+        },
+        {
           key: 'display.autoHide',
           type: 'boolean',
           label: '自动隐藏（鼠标贴边呼出）',
@@ -146,12 +158,6 @@ export const settingsSchema = {
           step: 1,
           default: 5,
           visibleWhen: { key: 'display.enabled', equals: true },
-        },
-        {
-          key: 'display.showToolbarButton',
-          type: 'boolean',
-          label: '在右上角工具栏显示快捷入口',
-          default: true,
         },
       ],
     },
@@ -244,7 +250,7 @@ export const settingsSchema = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.0.0',
+  version: '1.0.1',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -271,6 +277,9 @@ export function readMonitorConfig(rawConfig) {
 
   const rawDisplay = isObject(root.display) ? root.display : {};
   const dockSide = rawDisplay.dockSide === 'right' ? 'right' : 'left';
+  const cardTheme = ['glass-dark', 'glass-light', 'auto'].includes(rawDisplay.cardTheme)
+    ? rawDisplay.cardTheme
+    : 'glass-dark';
   const groupMode = ['auto', 'category', 'flat'].includes(rawDisplay.groupMode)
     ? rawDisplay.groupMode
     : 'auto';
@@ -278,11 +287,11 @@ export function readMonitorConfig(rawConfig) {
   const display = {
     enabled: rawDisplay.enabled !== false,
     dockSide,
+    cardTheme,
     autoHide: rawDisplay.autoHide === true,
     defaultExpanded: rawDisplay.defaultExpanded === true,
     groupMode,
     maxSlots: clampInt(rawDisplay.maxSlots, 2, 8, 5),
-    showToolbarButton: rawDisplay.showToolbarButton !== false,
   };
 
   const rawNotify = isObject(root.notify) ? root.notify : {};
