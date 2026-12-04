@@ -54,18 +54,6 @@ export const settingsSchema = {
           visibleWhen: { key: 'display.enabled', equals: true },
         },
         {
-          key: 'display.groupMode',
-          type: 'select',
-          label: '侧边卡片分组叠放',
-          default: 'auto',
-          options: [
-            { value: 'auto', label: '自动（超出槽位数时按分类叠放）' },
-            { value: 'category', label: '始终按分类叠放' },
-            { value: 'flat', label: '逐项平铺不叠放' },
-          ],
-          visibleWhen: { key: 'display.enabled', equals: true },
-        },
-        {
           key: 'display.maxSlots',
           type: 'number',
           label: '最大侧边槽位数',
@@ -166,7 +154,7 @@ export const settingsSchema = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.1.0',
+  version: '1.1.1',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -199,9 +187,6 @@ export function readMonitorConfig(rawConfig) {
   const cardTheme = ['glass-dark', 'glass-light', 'auto'].includes(rawDisplay.cardTheme)
     ? rawDisplay.cardTheme
     : 'glass-dark';
-  const groupMode = ['auto', 'category', 'flat'].includes(rawDisplay.groupMode)
-    ? rawDisplay.groupMode
-    : 'auto';
 
   const display = {
     enabled: rawDisplay.enabled !== false,
@@ -209,7 +194,6 @@ export function readMonitorConfig(rawConfig) {
     cardTheme,
     autoHide: rawDisplay.autoHide === true,
     defaultExpanded: rawDisplay.defaultExpanded === true,
-    groupMode,
     maxSlots: clampInt(rawDisplay.maxSlots, 2, 8, 5),
   };
 

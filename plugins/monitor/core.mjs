@@ -1,14 +1,5 @@
 export const DEFAULT_REMIND_DAYS = Object.freeze([30, 7, 3, 1, 0]);
 
-export const CATEGORIES = Object.freeze({
-  vps: { label: 'VPS / 服务器', shortLabel: 'VPS' },
-  proxy: { label: '梯子 / 节点', shortLabel: '节点' },
-  ai: { label: 'AI 订阅', shortLabel: 'AI' },
-  domain: { label: '域名 / 证书', shortLabel: '域名' },
-  member: { label: '会员 / 服务', shortLabel: '会员' },
-  other: { label: '其他', shortLabel: '其他' },
-});
-
 export const CYCLES = Object.freeze({
   none: { label: '一次性', months: 0 },
   monthly: { label: '月付', months: 1 },
@@ -222,7 +213,6 @@ export function normalizeMonitorItem(raw, { existingId, generateId } = {}) {
     return { ok: false, error: '监控项名称不能超过 120 个字符。' };
   }
 
-  const category = Object.hasOwn(CATEGORIES, raw.category) ? raw.category : 'other';
   const cycle = Object.hasOwn(CYCLES, raw.cycle) ? raw.cycle : 'none';
 
   const rawExpire = typeof raw.expireDate === 'string' ? raw.expireDate.trim() : '';
@@ -264,7 +254,6 @@ export function normalizeMonitorItem(raw, { existingId, generateId } = {}) {
     item: {
       id,
       name,
-      category,
       expireDate: parsedDate.key,
       cycle,
       price,
@@ -285,7 +274,6 @@ export function normalizeStoredItem(raw, fallbackId = '') {
         ? fallbackId.trim()
         : 'item-1';
   const name = typeof item.name === 'string' ? item.name.trim() : '';
-  const category = Object.hasOwn(CATEGORIES, item.category) ? item.category : 'other';
   const cycle = Object.hasOwn(CYCLES, item.cycle) ? item.cycle : 'none';
   const expireDate = typeof item.expireDate === 'string' ? item.expireDate.trim() : '';
   const price = typeof item.price === 'string' ? item.price.trim() : '';
@@ -305,7 +293,6 @@ export function normalizeStoredItem(raw, fallbackId = '') {
   const out = {
     id,
     name,
-    category,
     expireDate,
     cycle,
     price,
@@ -323,8 +310,6 @@ export function evaluateItem(rawItem, today, defaultRemindDays = DEFAULT_REMIND_
   const item = isObject(rawItem) ? rawItem : {};
   const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : '';
   const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : '未命名项目';
-  const category = Object.hasOwn(CATEGORIES, item.category) ? item.category : 'other';
-  const categoryInfo = CATEGORIES[category];
   const cycle = Object.hasOwn(CYCLES, item.cycle) ? item.cycle : 'none';
   const cycleInfo = CYCLES[cycle];
   const expireDate = typeof item.expireDate === 'string' ? item.expireDate.trim() : '';
@@ -402,9 +387,6 @@ export function evaluateItem(rawItem, today, defaultRemindDays = DEFAULT_REMIND_
   return {
     id,
     name,
-    category,
-    categoryLabel: categoryInfo.label,
-    categoryShortLabel: categoryInfo.shortLabel,
     expireDate,
     validDate,
     cycle,
@@ -593,7 +575,7 @@ export function formatAlertNotification(alerts, todayKey) {
     const { item } = alerts[0];
     const title = `到期提醒：${item.name}（${item.statusText}）`;
     const parts = [
-      `项目：${item.name}（${item.categoryLabel}）`,
+      `项目：${item.name}`,
       `状态：${statusEmojiTag(item.status)} ${item.statusText}`,
       `到期日期：${item.expireDate}`,
       `周期：${item.cycleLabel}${item.price ? ` · ${item.price}` : ''}`,
@@ -606,7 +588,7 @@ export function formatAlertNotification(alerts, todayKey) {
   const title = `到期提醒：共有 ${alerts.length} 项达到提醒阈值（${todayKey}）`;
   const lines = alerts.map(({ item }) => {
     const meta = [item.expireDate, item.cycleLabel, item.price].filter(Boolean).join(' · ');
-    const base = `- ${statusEmojiTag(item.status)} ${item.name}（${item.categoryShortLabel}）：${item.statusText}（${meta}）`;
+    const base = `- ${statusEmojiTag(item.status)} ${item.name}：${item.statusText}（${meta}）`;
     return item.renewUrl ? `${base}\n  续费：${item.renewUrl}` : base;
   });
   return { title, message: lines.join('\n') };
@@ -630,7 +612,7 @@ export function formatSummaryNotification(evaluated) {
   const header = `统计日期：${today.key} | 已过期 ${counts.expired} · 紧急 ${counts.critical} · 临期 ${counts.warning} · 正常 ${counts.normal}`;
   const lines = active.map(item => {
     const price = item.price ? ` · ${item.price}` : '';
-    return `- ${statusEmojiTag(item.status)} ${item.name}（${item.categoryShortLabel}）：${item.statusText}（${item.expireDate}${price}）`;
+    return `- ${statusEmojiTag(item.status)} ${item.name}：${item.statusText}（${item.expireDate}${price}）`;
   });
   return {
     title,
