@@ -17,143 +17,59 @@ const CYCLES = {
   yearly: { label: '年付', months: 12 },
 };
 
-const categoryOptions = Object.entries(CATEGORIES).map(([value, item]) => ({
-  value,
-  label: item.label,
-}));
-
-const cycleOptions = Object.entries(CYCLES).map(([value, item]) => ({
-  value,
-  label: item.label,
-}));
-
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.0.1',
+  version: '1.1.0',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
   workArea: { anchor: 'fullscreen' },
   dynamicWorkArea: true,
-  description: '监控 VPS、订阅、域名等服务到期日期，以 macOS 台前调度风格在首页展示并联动通知插件告警。',
+  description: '监控 VPS、订阅、域名等服务到期日期，提供独立监控台配置与 macOS 台前调度风格首页卡片并联动通知插件告警。',
   settings: {
     version: 1,
     sections: [
       {
-        id: 'items',
-        title: '到期监控项',
-        description: '维护 VPS、域名、订阅与会员到期时间，首页台前调度卡片与后台巡检共用此列表。',
-        fields: [
-          {
-            key: 'items.list',
-            type: 'list',
-            label: '监控列表',
-            itemLabel: '监控项',
-            fields: [
-              {
-                key: 'name',
-                type: 'text',
-                label: '名称',
-                required: true,
-                placeholder: '例如 香港 VPS / Claude Pro / 主域名',
-              },
-              {
-                key: 'category',
-                type: 'select',
-                label: '分类',
-                default: 'vps',
-                options: categoryOptions,
-              },
-              {
-                key: 'expireDate',
-                type: 'text',
-                label: '到期日期',
-                required: true,
-                pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$',
-                placeholder: 'YYYY-MM-DD，例如 2027-03-15',
-              },
-              {
-                key: 'cycle',
-                type: 'select',
-                label: '续费周期',
-                default: 'monthly',
-                options: cycleOptions,
-              },
-              {
-                key: 'price',
-                type: 'text',
-                label: '费用',
-                placeholder: '可选，例如 $5/月 或 ¥68/年',
-              },
-              {
-                key: 'remindDays',
-                type: 'text',
-                label: '提前提醒天数',
-                placeholder: '留空使用全局默认（如 30,7,3,1,0）',
-              },
-              {
-                key: 'renewUrl',
-                type: 'text',
-                label: '续费链接',
-                placeholder: '可选，https://…',
-              },
-              {
-                key: 'note',
-                type: 'textarea',
-                label: '备注',
-                rows: 2,
-                placeholder: '可选，账号、IP 或续费说明',
-              },
-              {
-                key: 'enabled',
-                type: 'boolean',
-                label: '启用监控',
-                default: true,
-              },
-            ],
-          },
-        ],
-      },
-      {
         id: 'display',
-        title: '台前调度外观',
-        description: '参考 macOS 台前调度的侧边透视叠卡与平滑切卡交互。',
+        title: '外观与台前调度',
+        description: '配置监控台入口按钮与台前调度卡片的停靠侧、主题风格及显示行为；具体监控项目请在首页侧边的「监控台」弹窗中管理。',
         fields: [
           {
             key: 'display.enabled',
             type: 'boolean',
             label: '在首页显示台前调度卡片',
+            description: '关闭后仅隐藏侧边台前调度卡片，监控台入口按钮仍保留在侧边上方。',
             default: true,
           },
           {
             key: 'display.dockSide',
             type: 'select',
             label: '侧边停靠位置',
+            description: '控制监控台入口按钮与台前调度卡片停靠在屏幕左侧或右侧。',
             default: 'left',
             options: [
               { value: 'left', label: '屏幕左侧（推荐）' },
               { value: 'right', label: '屏幕右侧' },
             ],
-            visibleWhen: { key: 'display.enabled', equals: true },
           },
           {
             key: 'display.cardTheme',
             type: 'select',
-            label: '卡片材质风格',
+            label: '界面材质风格',
+            description: '作用于监控台入口、监控台弹窗与台前调度卡片。',
             default: 'glass-dark',
             options: [
               { value: 'glass-dark', label: '深色毛玻璃（推荐，适配壁纸首页）' },
               { value: 'glass-light', label: '浅色毛玻璃' },
               { value: 'auto', label: '跟随系统明暗主题' },
             ],
-            visibleWhen: { key: 'display.enabled', equals: true },
           },
           {
             key: 'display.autoHide',
             type: 'boolean',
             label: '自动隐藏（鼠标贴边呼出）',
-            description: '开启后侧边卡片默认收起，鼠标移至停靠边缘时滑出预览。',
+            description: '开启后侧边台前调度卡片默认收起，鼠标移至停靠边缘时滑出预览；监控台入口按钮始终保持可见。',
             default: false,
             visibleWhen: { key: 'display.enabled', equals: true },
           },
@@ -267,7 +183,7 @@ export const manifest = {
             busyLabel: '发送中…',
             actionId: 'send-summary',
             backendRoute: 'test-summary',
-            description: '立即把当前监控列表状态汇总发送到通知渠道，可用于验证联动。',
+            description: '立即把监控台中的监控状态汇总发送到通知渠道，可用于验证联动。',
           },
         ],
       },
@@ -387,15 +303,78 @@ function safeHttpUrl(raw) {
   }
 }
 
-function readMonitorConfig(rawConfig) {
+function validateItemDraft(raw) {
+  if (!isObject(raw)) return { ok: false, error: '监控项参数格式无效。' };
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (!name) return { ok: false, error: '请输入监控项名称。' };
+  if (name.length > 120) return { ok: false, error: '监控项名称不能超过 120 个字符。' };
+
+  const expireDate = typeof raw.expireDate === 'string' ? raw.expireDate.trim() : '';
+  const parsedDate = parseCalendarDate(expireDate);
+  if (!parsedDate) return { ok: false, error: '到期日期格式无效，请使用有效的 YYYY-MM-DD 日期。' };
+
+  const price = typeof raw.price === 'string' ? raw.price.trim() : '';
+  if (price.length > 60) return { ok: false, error: '费用说明不能超过 60 个字符。' };
+
+  const rawRemind = typeof raw.remindDays === 'string' ? raw.remindDays.trim() : '';
+  let remindDays = '';
+  if (rawRemind) {
+    const tokens = rawRemind.split(/[\s,，、;；]+/).filter(Boolean);
+    const nums = [];
+    for (const token of tokens) {
+      if (!/^\d+$/.test(token)) {
+        return { ok: false, error: '提前提醒天数格式无效，请输入逗号分隔的非负整数（如 30,7,3,1,0）。' };
+      }
+      const val = Number.parseInt(token, 10);
+      if (!Number.isFinite(val) || val < 0 || val > 3650) {
+        return { ok: false, error: '提前提醒天数格式无效，请输入逗号分隔的非负整数（如 30,7,3,1,0）。' };
+      }
+      nums.push(val);
+    }
+    if (nums.length > 0) {
+      remindDays = [...new Set(nums)].sort((a, b) => b - a).join(',');
+    }
+  }
+
+  const rawUrl = typeof raw.renewUrl === 'string' ? raw.renewUrl.trim() : '';
+  let renewUrl = '';
+  if (rawUrl) {
+    renewUrl = safeHttpUrl(rawUrl);
+    if (!renewUrl) return { ok: false, error: '续费链接仅支持 http:// 或 https:// 开头的有效地址。' };
+  }
+
+  const note = typeof raw.note === 'string' ? raw.note.trim() : '';
+  if (note.length > 1000) return { ok: false, error: '备注长度不能超过 1000 个字符。' };
+
+  return {
+    ok: true,
+    payload: {
+      ...(typeof raw.id === 'string' && raw.id.trim() ? { id: raw.id.trim() } : {}),
+      name,
+      category: Object.hasOwn(CATEGORIES, raw.category) ? raw.category : 'other',
+      expireDate: parsedDate.key,
+      cycle: Object.hasOwn(CYCLES, raw.cycle) ? raw.cycle : 'none',
+      price,
+      remindDays,
+      renewUrl,
+      note,
+      enabled: raw.enabled !== false,
+    },
+  };
+}
+
+function readLegacyItems(rawConfig) {
   const root = isObject(rawConfig) ? rawConfig : {};
   const rawItems = isObject(root.items) ? root.items : {};
-  const list = Array.isArray(rawItems.list) ? rawItems.list.filter(isObject) : [];
+  return Array.isArray(rawItems.list) ? rawItems.list.filter(isObject) : [];
+}
+
+function readMonitorConfig(rawConfig) {
+  const root = isObject(rawConfig) ? rawConfig : {};
   const rawDisplay = isObject(root.display) ? root.display : {};
   const rawNotify = isObject(root.notify) ? root.notify : {};
 
   return {
-    items: { list },
     display: {
       enabled: rawDisplay.enabled !== false,
       dockSide: rawDisplay.dockSide === 'right' ? 'right' : 'left',
@@ -421,9 +400,9 @@ function resolveSurfaceTheme(cardTheme, hostTheme) {
   return 'glass-dark';
 }
 
-function evaluateClientState(config, nowMs = Date.now()) {
+function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefined) {
   const today = formatLocalDate(nowMs);
-  const rawList = Array.isArray(config?.items?.list) ? config.items.list : [];
+  const rawList = Array.isArray(itemsOverride) ? itemsOverride : [];
   const defaultRemind = parseRemindDays(config?.notify?.defaultRemindDays, DEFAULT_REMIND_DAYS);
 
   const items = rawList.map((raw, idx) => {
@@ -439,7 +418,14 @@ function evaluateClientState(config, nowMs = Date.now()) {
     const renewUrl = safeHttpUrl(item.renewUrl);
     const note = typeof item.note === 'string' ? item.note.trim() : '';
     const enabled = item.enabled !== false;
-    const remindDays = parseRemindDays(item.remindDays, defaultRemind);
+    const remindDaysRaw =
+      typeof item.remindDays === 'string'
+        ? item.remindDays.trim()
+        : Array.isArray(item.remindDays) && item.remindDays.length > 0
+          ? parseRemindDays(item.remindDays, []).join(',')
+          : '';
+    const usesDefaultRemindDays = remindDaysRaw === '';
+    const remindDays = parseRemindDays(remindDaysRaw || item.remindDays, defaultRemind);
     const parsed = parseCalendarDate(expireDate);
     const validDate = parsed !== null;
     const daysLeft = parsed ? diffCalendarDays(today, parsed) : null;
@@ -502,6 +488,8 @@ function evaluateClientState(config, nowMs = Date.now()) {
       note,
       enabled,
       remindDays,
+      remindDaysRaw,
+      usesDefaultRemindDays,
       daysLeft,
       status,
       urgencyRank,
@@ -648,6 +636,49 @@ function prefersReducedMotion(doc) {
   }
 }
 
+function formatDateTimeShort(iso) {
+  if (typeof iso !== 'string' || !iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function createConsoleIcon(doc) {
+  const ns = 'http://www.w3.org/2000/svg';
+  if (typeof doc.createElementNS === 'function') {
+    const svg = doc.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 20 20');
+    svg.setAttribute('width', '15');
+    svg.setAttribute('height', '15');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    const rect = doc.createElementNS(ns, 'rect');
+    rect.setAttribute('x', '2.5');
+    rect.setAttribute('y', '3.5');
+    rect.setAttribute('width', '15');
+    rect.setAttribute('height', '10.5');
+    rect.setAttribute('rx', '2.2');
+    rect.setAttribute('stroke', 'currentColor');
+    rect.setAttribute('stroke-width', '1.6');
+    const pulse = doc.createElementNS(ns, 'path');
+    pulse.setAttribute('d', 'M5.5 9h2.2l1.4-2.4 1.8 4.4 1.4-2h2.2');
+    pulse.setAttribute('stroke', 'currentColor');
+    pulse.setAttribute('stroke-width', '1.6');
+    pulse.setAttribute('stroke-linecap', 'round');
+    pulse.setAttribute('stroke-linejoin', 'round');
+    const stand = doc.createElementNS(ns, 'path');
+    stand.setAttribute('d', 'M7.5 16.5h5');
+    stand.setAttribute('stroke', 'currentColor');
+    stand.setAttribute('stroke-width', '1.6');
+    stand.setAttribute('stroke-linecap', 'round');
+    svg.append(rect, pulse, stand);
+    return svg;
+  }
+  const fallback = doc.createElement('span');
+  fallback.className = 'sm-dot';
+  return fallback;
+}
+
 const STAGE_CSS = `
 :host {
   display: block;
@@ -673,8 +704,10 @@ const STAGE_CSS = `
   --sm-track: rgba(255, 255, 255, 0.15);
   --sm-pill-bg: rgba(255, 255, 255, 0.11);
   --sm-pill-bg-hover: rgba(255, 255, 255, 0.18);
+  --sm-input-bg: rgba(255, 255, 255, 0.08);
   --sm-spring: cubic-bezier(0.22, 1, 0.36, 1);
 
+  color-scheme: dark;
   position: fixed;
   inset: 0;
   pointer-events: none;
@@ -685,7 +718,7 @@ const STAGE_CSS = `
 .sm-root[data-surface="glass-light"] {
   --sm-surface: rgba(255, 255, 255, 0.72);
   --sm-surface-hover: rgba(255, 255, 255, 0.86);
-  --sm-surface-strong: rgba(255, 255, 255, 0.92);
+  --sm-surface-strong: rgba(255, 255, 255, 0.94);
   --sm-surface-back: rgba(255, 255, 255, 0.46);
   --sm-border: rgba(15, 23, 42, 0.12);
   --sm-border-hover: rgba(15, 23, 42, 0.22);
@@ -703,6 +736,8 @@ const STAGE_CSS = `
   --sm-track: rgba(15, 23, 42, 0.09);
   --sm-pill-bg: rgba(15, 23, 42, 0.06);
   --sm-pill-bg-hover: rgba(15, 23, 42, 0.12);
+  --sm-input-bg: rgba(15, 23, 42, 0.045);
+  color-scheme: light;
 }
 
 /* Status color tokens */
@@ -759,35 +794,118 @@ const STAGE_CSS = `
   background: var(--tone, var(--sm-accent));
 }
 
-/* Side Thumbnail Strip ("The Cast") */
-.sm-strip {
+/* Unified Side Dock (Launcher above Stage Manager Strip) */
+.sm-dock {
   position: fixed;
   top: 50%;
+  transform: translate3d(0, -50%, 0);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: calc(100vh - 96px);
+  pointer-events: none;
+  z-index: 3;
+}
+.sm-root[data-dock="left"] .sm-dock {
+  left: 10px;
+  align-items: flex-start;
+}
+.sm-root[data-dock="right"] .sm-dock {
+  right: 10px;
+  align-items: flex-end;
+}
+
+/* Console Launcher Button (persistent above strip, follows dockSide) */
+.sm-console-launcher {
+  appearance: none;
+  pointer-events: auto;
+  flex: none;
+  position: relative;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--sm-border);
+  background: var(--sm-surface);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  box-shadow: inset 0 1px 0 var(--sm-highlight), var(--sm-thumb-shadow);
+  color: var(--sm-fg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.24s var(--sm-spring), background 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease;
+}
+.sm-console-launcher:hover,
+.sm-console-launcher:focus-visible {
+  background: var(--sm-surface-hover);
+  border-color: var(--sm-border-hover);
+  box-shadow: inset 0 1px 0 var(--sm-highlight), var(--sm-hover-halo);
+  transform: translateY(-1px);
+}
+.sm-console-launcher:focus-visible {
+  border-color: var(--sm-accent);
+  box-shadow: 0 0 0 2px var(--sm-accent), var(--sm-hover-halo);
+}
+.sm-console-launcher.is-open {
+  border-color: var(--sm-accent);
+  background: var(--sm-surface-hover);
+}
+.sm-launcher-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--tone, var(--sm-accent));
+  flex: none;
+}
+.sm-launcher-label {
+  white-space: nowrap;
+}
+.sm-launcher-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--sm-pill-bg);
+  color: var(--sm-muted);
+}
+.sm-console-launcher[data-urgent="true"] .sm-launcher-badge {
+  background: color-mix(in srgb, var(--tone, var(--sm-danger)) 20%, transparent);
+  color: var(--tone, var(--sm-danger));
+}
+
+/* Side Thumbnail Strip ("The Cast") */
+.sm-strip {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 11px;
-  padding: 12px 4px;
-  max-height: calc(100vh - 80px);
+  padding: 4px 4px 12px;
   perspective: 840px;
   transform-style: preserve-3d;
   pointer-events: none;
-  z-index: 3;
   transition: transform 0.42s var(--sm-spring), opacity 0.3s ease;
 }
-.sm-root[data-dock="left"] .sm-strip {
-  left: 10px;
-  transform: translate3d(0, -50%, 0);
-}
-.sm-root[data-dock="right"] .sm-strip {
-  right: 10px;
-  transform: translate3d(0, -50%, 0);
+.sm-strip[hidden] {
+  display: none;
 }
 .sm-root[data-dock="left"][data-collapsed="true"] .sm-strip {
-  transform: translate3d(-125%, -50%, 0);
+  transform: translate3d(-125%, 0, 0);
   opacity: 0;
 }
 .sm-root[data-dock="right"][data-collapsed="true"] .sm-strip {
-  transform: translate3d(125%, -50%, 0);
+  transform: translate3d(125%, 0, 0);
   opacity: 0;
 }
 
@@ -1046,6 +1164,7 @@ const STAGE_CSS = `
   background: color-mix(in srgb, var(--tone, var(--sm-accent)) 14%, transparent);
 }
 .sm-stage-title {
+  margin: 0;
   font-size: 18px;
   font-weight: 700;
   line-height: 1.25;
@@ -1057,6 +1176,8 @@ const STAGE_CSS = `
   align-items: center;
   gap: 4px;
   flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .sm-icon-btn {
   appearance: none;
@@ -1294,8 +1415,9 @@ const STAGE_CSS = `
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  transition: transform 0.18s var(--sm-spring), border-color 0.18s ease, opacity 0.18s ease;
+  transition: transform 0.18s var(--sm-spring), border-color 0.18s ease, background 0.18s ease, opacity 0.18s ease;
 }
 .sm-btn:hover {
   border-color: var(--sm-accent);
@@ -1303,6 +1425,11 @@ const STAGE_CSS = `
 }
 .sm-btn:active { transform: scale(0.97); }
 .sm-btn:disabled { opacity: 0.55; cursor: default; transform: none; }
+.sm-btn-sm {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 9px;
+}
 .sm-btn-primary {
   background: var(--sm-accent);
   color: var(--sm-accent-fg);
@@ -1310,27 +1437,377 @@ const STAGE_CSS = `
 }
 .sm-btn-primary:hover {
   border-color: transparent;
-  filter: brightness(1.06);
+  background: var(--sm-accent);
+  filter: brightness(1.08);
+}
+.sm-btn-danger {
+  color: var(--sm-danger);
+  border-color: color-mix(in srgb, var(--sm-danger) 35%, transparent);
+  background: color-mix(in srgb, var(--sm-danger) 12%, transparent);
+}
+.sm-btn-danger:hover {
+  border-color: var(--sm-danger);
+  background: color-mix(in srgb, var(--sm-danger) 20%, transparent);
 }
 
 .sm-empty-body {
-  padding: 18px 14px;
+  padding: 22px 16px;
   border-radius: 14px;
   background: var(--sm-pill-bg);
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 .sm-empty-body p {
+  margin: 0;
   font-size: 13px;
   color: var(--sm-muted);
-  max-width: 300px;
+  max-width: 340px;
+  line-height: 1.5;
 }
 
 .sm-foot-meta {
   font-size: 11px;
+  color: var(--sm-muted);
+}
+
+/* Monitoring Console Modal */
+.sm-console-backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(6, 8, 14, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: auto;
+  z-index: 10;
+}
+.sm-console-backdrop[hidden] {
+  display: none;
+}
+
+.sm-console-dialog {
+  width: min(760px, 100%);
+  max-height: min(86vh, 720px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 22px;
+  border: 1px solid var(--sm-border);
+  background: var(--sm-surface-strong);
+  backdrop-filter: blur(36px) saturate(180%);
+  -webkit-backdrop-filter: blur(36px) saturate(180%);
+  box-shadow: inset 0 1px 0 var(--sm-highlight), var(--sm-shadow);
+  overflow: hidden;
+  color: var(--sm-fg);
+}
+
+.sm-console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px 14px;
+  border-bottom: 1px solid var(--sm-border);
+  flex-wrap: wrap;
+}
+.sm-console-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sm-console-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.sm-console-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sm-console-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sm-console-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sm-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sm-filter-pill {
+  appearance: none;
+  border: 1px solid var(--sm-border);
+  background: transparent;
+  color: var(--sm-muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.sm-filter-pill:hover {
+  color: var(--sm-fg);
+  border-color: var(--sm-border-hover);
+}
+.sm-filter-pill.is-active {
+  background: color-mix(in srgb, var(--sm-accent) 18%, transparent);
+  border-color: var(--sm-accent);
+  color: var(--sm-fg);
+}
+
+.sm-filter-inputs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sm-input,
+.sm-select,
+.sm-textarea {
+  appearance: none;
+  border: 1px solid var(--sm-border);
+  background: var(--sm-input-bg);
+  color: var(--sm-fg);
+  border-radius: 10px;
+  padding: 7px 11px;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  box-sizing: border-box;
+}
+.sm-input:focus,
+.sm-select:focus,
+.sm-textarea:focus {
+  border-color: var(--sm-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--sm-accent) 24%, transparent);
+}
+.sm-search-input {
+  flex: 1;
+  min-width: 180px;
+}
+.sm-cat-select {
+  min-width: 140px;
+}
+.sm-textarea {
+  resize: vertical;
+  min-height: 62px;
+}
+
+.sm-console-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sm-console-item {
+  border: 1px solid var(--sm-border);
+  background: var(--sm-pill-bg);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.18s ease;
+}
+.sm-console-item:hover {
+  border-color: var(--sm-border-hover);
+}
+.sm-console-item-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sm-console-item-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+.sm-console-item-name {
+  font-size: 14px;
+  font-weight: 700;
+  word-break: break-word;
+}
+.sm-console-item-countdown {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--tone, var(--sm-fg));
+  flex: none;
+  white-space: nowrap;
+}
+.sm-console-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--sm-muted);
+}
+.sm-console-item-note {
+  font-size: 12px;
+  color: var(--sm-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding-top: 2px;
+}
+.sm-console-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+/* Editor View inside Console Modal */
+.sm-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sm-editor-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sm-editor-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.sm-console-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sm-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.sm-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sm-form-field.is-full {
+  grid-column: 1 / -1;
+}
+.sm-form-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sm-muted);
+}
+.sm-form-label > i {
+  font-style: normal;
+  color: var(--sm-danger);
+  margin-left: 3px;
+}
+.sm-form-hint {
+  font-size: 11px;
+  color: var(--sm-muted);
+}
+.sm-date-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sm-date-row .sm-input {
+  flex: 1;
+  min-width: 140px;
+}
+.sm-quick-btn {
+  appearance: none;
+  border: 1px solid var(--sm-border);
+  background: var(--sm-pill-bg);
+  color: var(--sm-muted);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sm-quick-btn:hover {
+  color: var(--sm-fg);
+  border-color: var(--sm-accent);
+}
+
+.sm-switch-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sm-switch-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--sm-accent);
+  cursor: pointer;
+}
+
+.sm-form-error {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--sm-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--sm-danger) 14%, transparent);
+  color: var(--sm-danger);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.sm-form-error[hidden] {
+  display: none;
+}
+
+.sm-editor-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.sm-console-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 11px 20px;
+  border-top: 1px solid var(--sm-border);
+  font-size: 11.5px;
   color: var(--sm-muted);
 }
 
@@ -1345,8 +1822,10 @@ const STAGE_CSS = `
 }
 
 @media (max-width: 720px) {
-  .sm-root[data-dock="left"] .sm-strip { left: 8px; gap: 9px; }
-  .sm-root[data-dock="right"] .sm-strip { right: 8px; gap: 9px; }
+  .sm-root[data-dock="left"] .sm-dock { left: 8px; gap: 8px; }
+  .sm-root[data-dock="right"] .sm-dock { right: 8px; gap: 8px; }
+  .sm-console-launcher { padding: 6px 9px; font-size: 11.5px; gap: 5px; }
+  .sm-strip { gap: 9px; }
   .sm-slot { width: 112px; height: 60px; }
   .sm-slot.is-empty { height: 52px; }
   .sm-root[data-dock="left"] .sm-stage-wrap,
@@ -1357,6 +1836,22 @@ const STAGE_CSS = `
     padding: 15px 16px;
     border-radius: 16px;
   }
+  .sm-console-backdrop {
+    padding: 12px;
+  }
+  .sm-console-dialog {
+    max-height: 90vh;
+    border-radius: 16px;
+  }
+  .sm-console-head,
+  .sm-console-body,
+  .sm-console-foot {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .sm-form-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1364,6 +1859,7 @@ const STAGE_CSS = `
   .sm-slot,
   .sm-stack-layer,
   .sm-grabber,
+  .sm-console-launcher,
   .sm-progress-fill,
   .sm-thumb-bar > i,
   .sm-overview-row,
@@ -1379,9 +1875,18 @@ export function createMonitorFrontend() {
   let rootEl = null;
   let sensorEl = null;
   let grabberDotEl = null;
+  let dockEl = null;
+  let launcherEl = null;
+  let launcherDotEl = null;
+  let launcherBadgeEl = null;
   let stripEl = null;
   let stageWrapEl = null;
   let stageCardEl = null;
+  let consoleBackdropEl = null;
+  let consoleDialogEl = null;
+  let consoleHeadEl = null;
+  let consoleBodyEl = null;
+  let consoleFootEl = null;
   let styleEl = null;
 
   let backendSummary = null;
@@ -1398,6 +1903,38 @@ export function createMonitorFrontend() {
   let closeTimer = null;
   let abortController = null;
   let cleanups = [];
+
+  // Monitoring Console Modal state
+  let consoleOpen = false;
+  let consoleView = 'list';
+  let consoleEditingId = null;
+  let consoleDraft = null;
+  let consoleFilterStatus = 'all';
+  let consoleFilterCategory = 'all';
+  let consoleSearch = '';
+  let consoleError = '';
+  let consoleBusy = false;
+  let consoleCheckBusy = false;
+  let confirmDeleteId = null;
+  let confirmDeleteTimer = null;
+
+  function clearConfirmDelete() {
+    if (confirmDeleteTimer) {
+      clearTimeout(confirmDeleteTimer);
+      confirmDeleteTimer = null;
+    }
+    confirmDeleteId = null;
+  }
+
+  function armConfirmDelete(id) {
+    clearConfirmDelete();
+    confirmDeleteId = id;
+    confirmDeleteTimer = setTimeout(() => {
+      confirmDeleteTimer = null;
+      confirmDeleteId = null;
+      if (active && consoleOpen) renderConsole({ preserveEditor: true });
+    }, 3500);
+  }
 
   function cancelClosing() {
     if (closeTimer) {
@@ -1417,16 +1954,56 @@ export function createMonitorFrontend() {
     if (stageCardEl) stageCardEl.style.pointerEvents = '';
   }
 
+  function getMonitorConfig() {
+    return readMonitorConfig(currentCtx?.config);
+  }
+
   function getDisplay() {
-    const cfg = readMonitorConfig(currentCtx?.config);
-    return cfg.display;
+    return getMonitorConfig().display;
+  }
+
+  function getDefaultRemindDays() {
+    if (Array.isArray(backendSummary?.notify?.defaultRemindDays)) {
+      return backendSummary.notify.defaultRemindDays;
+    }
+    return getMonitorConfig().notify.defaultRemindDays;
   }
 
   function getEvaluated() {
     if (backendSummary && Array.isArray(backendSummary.items)) {
       return backendSummary;
     }
-    return evaluateClientState(readMonitorConfig(currentCtx?.config));
+    const cfg = getMonitorConfig();
+    return evaluateClientState(cfg, Date.now(), readLegacyItems(currentCtx?.config));
+  }
+
+  function emptyDraft(item = null) {
+    if (item) {
+      return {
+        id: item.id,
+        name: item.name || '',
+        category: item.category || 'vps',
+        expireDate: item.expireDate || '',
+        cycle: item.cycle || 'monthly',
+        price: item.price || '',
+        remindDays: typeof item.remindDaysRaw === 'string' ? item.remindDaysRaw : '',
+        renewUrl: item.renewUrl || '',
+        note: item.note || '',
+        enabled: item.enabled !== false,
+      };
+    }
+    return {
+      id: '',
+      name: '',
+      category: 'vps',
+      expireDate: '',
+      cycle: 'monthly',
+      price: '',
+      remindDays: '',
+      renewUrl: '',
+      note: '',
+      enabled: true,
+    };
   }
 
   function clearPeekTimer() {
@@ -1464,7 +2041,7 @@ export function createMonitorFrontend() {
     if (!rootEl) return;
     const display = getDisplay();
     const stripVisible = display.enabled;
-    const stageOpen = stagedSlotId !== null && stripVisible;
+    const stageOpen = stagedSlotId !== null && stripVisible && !consoleOpen;
     const effectiveAutoHide = isEffectiveAutoHide(display);
     const collapsed = effectiveAutoHide && !peekVisible && !stageOpen;
 
@@ -1474,6 +2051,11 @@ export function createMonitorFrontend() {
     if (stripEl) stripEl.hidden = !stripVisible;
     if (sensorEl) sensorEl.hidden = !stripVisible || !effectiveAutoHide;
     if (stageWrapEl) stageWrapEl.hidden = !stageOpen;
+    if (consoleBackdropEl) consoleBackdropEl.hidden = !consoleOpen;
+    if (launcherEl) {
+      launcherEl.classList.toggle('is-open', consoleOpen);
+      launcherEl.setAttribute('aria-expanded', String(consoleOpen));
+    }
     scheduleWorkAreaReport();
   }
 
@@ -1483,6 +2065,13 @@ export function createMonitorFrontend() {
     const raf = win?.requestAnimationFrame ?? (fn => setTimeout(fn, 0));
     raf(() => {
       if (!active || !currentCtx || !rootEl) return;
+      if (consoleBackdropEl && !consoleBackdropEl.hidden && consoleDialogEl) {
+        const r = consoleDialogEl.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          currentCtx.reportWorkArea({ x: r.left, y: r.top, width: r.width, height: r.height });
+          return;
+        }
+      }
       if (stageWrapEl && !stageWrapEl.hidden && stageCardEl) {
         const r = stageCardEl.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
@@ -1490,8 +2079,15 @@ export function createMonitorFrontend() {
           return;
         }
       }
-      if (stripEl && !stripEl.hidden && rootEl.dataset.collapsed !== 'true') {
-        const r = stripEl.getBoundingClientRect();
+      if (stripEl && !stripEl.hidden && rootEl.dataset.collapsed !== 'true' && dockEl) {
+        const r = dockEl.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          currentCtx.reportWorkArea({ x: r.left, y: r.top, width: r.width, height: r.height });
+          return;
+        }
+      }
+      if (launcherEl) {
+        const r = launcherEl.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
           currentCtx.reportWorkArea({ x: r.left, y: r.top, width: r.width, height: r.height });
           return;
@@ -1539,8 +2135,18 @@ export function createMonitorFrontend() {
     );
   }
 
-  function closeStage() {
-    if (stagedSlotId === null || closeAnim || closeTimer) return;
+  function closeStage({ immediate = false } = {}) {
+    if (stagedSlotId === null) return;
+    if (immediate || !stageCardEl || prefersReducedMotion(rootEl?.ownerDocument) || typeof stageCardEl.animate !== 'function') {
+      cancelClosing();
+      stagedSlotId = null;
+      stagedItemId = null;
+      overviewMode = false;
+      lastClickRect = null;
+      render();
+      return;
+    }
+    if (closeAnim || closeTimer) return;
     const finishClose = () => {
       cancelClosing();
       if (!active) return;
@@ -1550,11 +2156,6 @@ export function createMonitorFrontend() {
       lastClickRect = null;
       render();
     };
-
-    if (!stageCardEl || prefersReducedMotion(rootEl?.ownerDocument) || typeof stageCardEl.animate !== 'function') {
-      finishClose();
-      return;
-    }
 
     stageCardEl.style.pointerEvents = 'none';
     const dockSign = getDisplay().dockSide === 'right' ? 1 : -1;
@@ -1569,6 +2170,36 @@ export function createMonitorFrontend() {
     anim.onfinish = finishClose;
     anim.oncancel = finishClose;
     closeTimer = setTimeout(finishClose, 250);
+  }
+
+  function openConsole({ view = 'list', item = null } = {}) {
+    if (stagedSlotId !== null) {
+      closeStage({ immediate: true });
+    }
+    clearConfirmDelete();
+    consoleError = '';
+    consoleOpen = true;
+    consoleView = view === 'editor' ? 'editor' : 'list';
+    if (consoleView === 'editor') {
+      consoleEditingId = item?.id || null;
+      consoleDraft = emptyDraft(item);
+    } else {
+      consoleEditingId = null;
+      consoleDraft = null;
+    }
+    render();
+    void fetchSummary({ silent: true });
+  }
+
+  function closeConsole() {
+    if (!consoleOpen) return;
+    clearConfirmDelete();
+    consoleOpen = false;
+    consoleView = 'list';
+    consoleEditingId = null;
+    consoleDraft = null;
+    consoleError = '';
+    render();
   }
 
   function selectSlot(slot, thumbEl) {
@@ -1587,10 +2218,19 @@ export function createMonitorFrontend() {
     animateStageEntrance(sourceRect);
   }
 
+  function applySummaryResponse(data) {
+    if (data && data.ok && Array.isArray(data.items)) {
+      backendSummary = data;
+      return true;
+    }
+    return false;
+  }
+
   async function fetchSummary({ silent = true } = {}) {
     if (!currentCtx?.backend?.request || refreshing) return;
     refreshing = true;
     renderStageOnlyIfOpen();
+    if (consoleOpen) renderConsole({ preserveEditor: true });
     try {
       const response = await currentCtx.backend.request(
         'summary',
@@ -1600,20 +2240,22 @@ export function createMonitorFrontend() {
       if (response.ok) {
         const data = await response.json();
         if (!active) return;
-        if (data && data.ok && Array.isArray(data.items)) {
-          backendSummary = data;
+        if (applySummaryResponse(data)) {
           render();
         }
       } else if (!silent) {
-        currentCtx.toast(`刷新状态失败（HTTP ${response.status}）`, 'warn');
+        currentCtx.toast?.(`刷新状态失败（HTTP ${response.status}）`, 'warn');
       }
     } catch {
       if (!silent && active) {
-        currentCtx.toast('无法连接监控后端服务', 'warn');
+        currentCtx.toast?.('无法连接监控后端服务', 'warn');
       }
     } finally {
       refreshing = false;
-      if (active) renderStageOnlyIfOpen();
+      if (active) {
+        renderStageOnlyIfOpen();
+        if (consoleOpen) renderConsole({ preserveEditor: true });
+      }
     }
   }
 
@@ -1621,6 +2263,7 @@ export function createMonitorFrontend() {
     if (!currentCtx?.backend?.request || renewingId) return;
     renewingId = item.id;
     renderStageOnlyIfOpen();
+    if (consoleOpen) renderConsole({ preserveEditor: true });
     try {
       const response = await currentCtx.backend.request('renew', {
         method: 'POST',
@@ -1631,7 +2274,7 @@ export function createMonitorFrontend() {
       if (!active) return;
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.ok) {
-        currentCtx.toast(data?.error || `顺延失败（HTTP ${response.status}）`, 'error');
+        currentCtx.toast?.(data?.error || `顺延失败（HTTP ${response.status}）`, 'error');
         return;
       }
       if (data.summary && Array.isArray(data.summary.items)) {
@@ -1640,17 +2283,204 @@ export function createMonitorFrontend() {
           ...data.summary,
         };
       }
-      currentCtx.toast(data.message || `已顺延至 ${data.expireDate}`, 'success');
+      currentCtx.toast?.(data.message || `已顺延至 ${data.expireDate}`, 'success');
       render();
       void fetchSummary({ silent: true });
     } catch (error) {
       if (active) {
-        currentCtx.toast(error instanceof Error ? error.message : '续费顺延失败', 'error');
+        currentCtx.toast?.(error instanceof Error ? error.message : '续费顺延失败', 'error');
       }
     } finally {
       renewingId = null;
-      if (active) renderStageOnlyIfOpen();
+      if (active) {
+        renderStageOnlyIfOpen();
+        if (consoleOpen) renderConsole({ preserveEditor: true });
+      }
     }
+  }
+
+  async function saveItemDraft(draft) {
+    if (consoleBusy) return;
+    const validated = validateItemDraft(draft);
+    if (!validated.ok) {
+      consoleError = validated.error;
+      renderConsole({ preserveEditor: false });
+      return;
+    }
+    if (!currentCtx?.backend?.request) {
+      consoleError = '当前环境未连接监控后端服务，无法保存。';
+      renderConsole({ preserveEditor: false });
+      return;
+    }
+
+    consoleBusy = true;
+    consoleError = '';
+    renderConsole({ preserveEditor: true });
+    try {
+      const response = await currentCtx.backend.request('items/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(validated.payload),
+        ...(abortController ? { signal: abortController.signal } : {}),
+      });
+      if (!active) return;
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok) {
+        consoleError = data?.error || `保存失败（HTTP ${response.status}）`;
+        consoleBusy = false;
+        renderConsole({ preserveEditor: false });
+        return;
+      }
+      if (data.summary) applySummaryResponse(data.summary);
+      consoleBusy = false;
+      consoleView = 'list';
+      consoleEditingId = null;
+      consoleDraft = null;
+      consoleError = '';
+      clearConfirmDelete();
+      currentCtx.toast?.(data.message || '监控项已保存', 'success');
+      render();
+    } catch (error) {
+      if (!active) return;
+      consoleBusy = false;
+      consoleError = error instanceof Error ? error.message : '保存监控项失败';
+      renderConsole({ preserveEditor: false });
+    }
+  }
+
+  async function deleteItemById(id) {
+    if (consoleBusy || !id) return;
+    if (!currentCtx?.backend?.request) {
+      currentCtx?.toast?.('当前环境未连接监控后端服务', 'error');
+      return;
+    }
+    consoleBusy = true;
+    consoleError = '';
+    renderConsole({ preserveEditor: true });
+    try {
+      const response = await currentCtx.backend.request('items/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ id }),
+        ...(abortController ? { signal: abortController.signal } : {}),
+      });
+      if (!active) return;
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok) {
+        const errMsg = data?.error || `删除失败（HTTP ${response.status}）`;
+        if (consoleView === 'editor') consoleError = errMsg;
+        currentCtx.toast?.(errMsg, 'error');
+        consoleBusy = false;
+        renderConsole({ preserveEditor: false });
+        return;
+      }
+      if (data.summary) applySummaryResponse(data.summary);
+      if (stagedItemId === id) {
+        stagedItemId = null;
+        stagedSlotId = null;
+      }
+      consoleBusy = false;
+      consoleView = 'list';
+      consoleEditingId = null;
+      consoleDraft = null;
+      consoleError = '';
+      clearConfirmDelete();
+      currentCtx.toast?.(data.message || '监控项已删除', 'success');
+      render();
+    } catch (error) {
+      if (!active) return;
+      consoleBusy = false;
+      const errMsg = error instanceof Error ? error.message : '删除监控项失败';
+      if (consoleView === 'editor') consoleError = errMsg;
+      currentCtx.toast?.(errMsg, 'error');
+      renderConsole({ preserveEditor: false });
+    }
+  }
+
+  async function toggleItemEnabled(item) {
+    if (consoleBusy || !item?.id) return;
+    if (!currentCtx?.backend?.request) {
+      currentCtx?.toast?.('当前环境未连接监控后端服务', 'error');
+      return;
+    }
+    consoleBusy = true;
+    renderConsole({ preserveEditor: true });
+    try {
+      const response = await currentCtx.backend.request('items/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ id: item.id, enabled: !item.enabled }),
+        ...(abortController ? { signal: abortController.signal } : {}),
+      });
+      if (!active) return;
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok) {
+        currentCtx.toast?.(data?.error || `切换状态失败（HTTP ${response.status}）`, 'error');
+        consoleBusy = false;
+        renderConsole({ preserveEditor: true });
+        return;
+      }
+      if (data.summary) applySummaryResponse(data.summary);
+      consoleBusy = false;
+      currentCtx.toast?.(data.message || '状态已更新', 'success');
+      render();
+    } catch (error) {
+      if (!active) return;
+      consoleBusy = false;
+      currentCtx.toast?.(error instanceof Error ? error.message : '切换状态失败', 'error');
+      renderConsole({ preserveEditor: true });
+    }
+  }
+
+  async function triggerCheckNow() {
+    if (consoleCheckBusy) return;
+    if (!currentCtx?.backend?.request) {
+      currentCtx?.toast?.('当前环境未连接监控后端服务', 'error');
+      return;
+    }
+    consoleCheckBusy = true;
+    renderConsole({ preserveEditor: true });
+    try {
+      const response = await currentCtx.backend.request('check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({}),
+        ...(abortController ? { signal: abortController.signal } : {}),
+      });
+      if (!active) return;
+      const data = await response.json().catch(() => null);
+      const tone = data?.tone || (data?.ok ? 'success' : 'error');
+      const message = data?.message || data?.error || (response.ok ? '巡检完成' : `巡检失败（HTTP ${response.status}）`);
+      currentCtx.toast?.(message, tone);
+      void fetchSummary({ silent: true });
+    } catch (error) {
+      if (active) {
+        currentCtx.toast?.(error instanceof Error ? error.message : '执行巡检失败', 'error');
+      }
+    } finally {
+      consoleCheckBusy = false;
+      if (active && consoleOpen) renderConsole({ preserveEditor: true });
+    }
+  }
+
+  function renderLauncher(evaluated) {
+    if (!launcherEl) return;
+    const { counts } = evaluated;
+    const lead = evaluated.items.find(it => it.enabled);
+    const hasUrgent = counts.urgent > 0;
+    const toneStatus = hasUrgent && lead ? lead.status : 'normal';
+    launcherEl.dataset.status = toneStatus;
+    launcherEl.dataset.urgent = hasUrgent ? 'true' : 'false';
+    if (launcherDotEl) launcherDotEl.dataset.status = toneStatus;
+    if (launcherBadgeEl) {
+      launcherBadgeEl.textContent = String(hasUrgent ? counts.urgent : counts.enabled);
+    }
+    launcherEl.setAttribute(
+      'aria-label',
+      hasUrgent
+        ? `打开监控台（${counts.urgent} 项需关注）`
+        : `打开监控台（共 ${counts.enabled} 项启用）`,
+    );
   }
 
   function renderStrip(slots, evaluated) {
@@ -1660,13 +2490,13 @@ export function createMonitorFrontend() {
 
     if (slots.length === 0) {
       const slotEl = doc.createElement('div');
-      slotEl.className = `sm-slot is-empty${stagedSlotId === '__empty__' ? ' is-staged' : ''}`;
+      slotEl.className = 'sm-slot is-empty';
       slotEl.dataset.status = 'normal';
 
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = 'sm-thumb-btn';
-      btn.setAttribute('aria-label', '到期监控：暂无监控项，点击打开引导');
+      btn.setAttribute('aria-label', '到期监控：暂无启用的监控项，点击打开监控台');
 
       const top = doc.createElement('div');
       top.className = 'sm-thumb-top';
@@ -1689,18 +2519,7 @@ export function createMonitorFrontend() {
 
       btn.append(top, mid);
       btn.addEventListener('click', () => {
-        const wasClosing = Boolean(closeAnim || closeTimer);
-        cancelClosing();
-        if (!wasClosing && stagedSlotId === '__empty__') {
-          closeStage();
-        } else {
-          lastClickRect = btn.getBoundingClientRect();
-          stagedSlotId = '__empty__';
-          stagedItemId = null;
-          overviewMode = false;
-          render();
-          animateStageEntrance(lastClickRect);
-        }
+        openConsole({ view: evaluated.counts.total === 0 ? 'editor' : 'list' });
       });
       slotEl.append(btn);
       stripEl.append(slotEl);
@@ -1834,6 +2653,17 @@ export function createMonitorFrontend() {
     const tools = doc.createElement('div');
     tools.className = 'sm-stage-tools';
 
+    if (activeItem && !overviewMode) {
+      const editBtn = doc.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'sm-icon-btn';
+      editBtn.textContent = '编辑';
+      editBtn.addEventListener('click', () => {
+        openConsole({ view: 'editor', item: activeItem });
+      });
+      tools.append(editBtn);
+    }
+
     if (evaluated.items.length > 0) {
       const allBtn = doc.createElement('button');
       allBtn.type = 'button';
@@ -1922,16 +2752,26 @@ export function createMonitorFrontend() {
       const p = doc.createElement('p');
       p.textContent =
         evaluated.counts.total > 0
-          ? '当前所有监控项都已停用，可在插件设置中重新开启。'
-          : '还没有监控项。添加 VPS、节点订阅、域名或 AI 会员的到期日期后，这里会以台前调度卡片呈现倒计时，并自动联动通知插件告警。';
-      const goBtn = doc.createElement('button');
-      goBtn.type = 'button';
-      goBtn.className = 'sm-btn sm-btn-primary';
-      goBtn.textContent = '前往插件设置';
-      goBtn.addEventListener('click', () => {
+          ? '当前所有监控项都已停用，可在监控台中重新开启。'
+          : '还没有监控项。请在监控台弹窗中添加 VPS、节点订阅、域名或 AI 会员到期日期，台前调度卡片会自动呈现在这里。';
+      const btnRow = doc.createElement('div');
+      btnRow.className = 'sm-btn-group';
+      const goConsoleBtn = doc.createElement('button');
+      goConsoleBtn.type = 'button';
+      goConsoleBtn.className = 'sm-btn sm-btn-primary';
+      goConsoleBtn.textContent = '打开监控台添加';
+      goConsoleBtn.addEventListener('click', () => {
+        openConsole({ view: evaluated.counts.total === 0 ? 'editor' : 'list' });
+      });
+      const goSettingsBtn = doc.createElement('button');
+      goSettingsBtn.type = 'button';
+      goSettingsBtn.className = 'sm-btn';
+      goSettingsBtn.textContent = '基础设置';
+      goSettingsBtn.addEventListener('click', () => {
         currentCtx?.openSettings?.('plugin-settings', { pluginId: manifest.id });
       });
-      emptyBox.append(p, goBtn);
+      btnRow.append(goConsoleBtn, goSettingsBtn);
+      emptyBox.append(p, btnRow);
       stageCardEl.append(emptyBox);
       return;
     }
@@ -2074,6 +2914,680 @@ export function createMonitorFrontend() {
     stageCardEl.append(foot);
   }
 
+  function renderConsoleHeader(evaluated) {
+    if (!consoleHeadEl) return;
+    const doc = consoleHeadEl.ownerDocument;
+    consoleHeadEl.replaceChildren();
+
+    const titleWrap = doc.createElement('div');
+    titleWrap.className = 'sm-console-title-wrap';
+    const title = doc.createElement('h2');
+    title.className = 'sm-console-title';
+    title.textContent = '到期监控台';
+
+    const totalPill = doc.createElement('span');
+    totalPill.className = 'sm-pill';
+    totalPill.textContent = `共 ${evaluated.counts.total} 项`;
+    titleWrap.append(title, totalPill);
+
+    if (evaluated.counts.urgent > 0) {
+      const urgentPill = doc.createElement('span');
+      urgentPill.className = 'sm-pill sm-pill-tone';
+      urgentPill.dataset.status = evaluated.counts.expired > 0 || evaluated.counts.critical > 0 ? 'critical' : 'warning';
+      urgentPill.textContent = `${evaluated.counts.urgent} 项需关注`;
+      titleWrap.append(urgentPill);
+    }
+
+    const actions = doc.createElement('div');
+    actions.className = 'sm-console-actions';
+
+    if (consoleView === 'list') {
+      const addBtn = doc.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'sm-btn sm-btn-sm sm-btn-primary';
+      addBtn.textContent = '+ 新建监控项';
+      addBtn.disabled = consoleBusy;
+      addBtn.addEventListener('click', () => {
+        openConsole({ view: 'editor', item: null });
+      });
+      actions.append(addBtn);
+    }
+
+    const checkBtn = doc.createElement('button');
+    checkBtn.type = 'button';
+    checkBtn.className = 'sm-icon-btn';
+    checkBtn.textContent = consoleCheckBusy ? '巡检中…' : '立即巡检';
+    checkBtn.disabled = consoleCheckBusy;
+    checkBtn.addEventListener('click', () => {
+      void triggerCheckNow();
+    });
+
+    const refreshBtn = doc.createElement('button');
+    refreshBtn.type = 'button';
+    refreshBtn.className = 'sm-icon-btn';
+    refreshBtn.textContent = refreshing ? '刷新中' : '刷新';
+    refreshBtn.disabled = refreshing;
+    refreshBtn.addEventListener('click', () => {
+      void fetchSummary({ silent: false });
+    });
+
+    const settingsBtn = doc.createElement('button');
+    settingsBtn.type = 'button';
+    settingsBtn.className = 'sm-icon-btn';
+    settingsBtn.textContent = '基础设置';
+    settingsBtn.addEventListener('click', () => {
+      currentCtx?.openSettings?.('plugin-settings', { pluginId: manifest.id });
+    });
+
+    const closeBtn = doc.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'sm-icon-btn';
+    closeBtn.textContent = '×';
+    closeBtn.setAttribute('aria-label', '关闭监控台');
+    closeBtn.addEventListener('click', () => closeConsole());
+
+    actions.append(checkBtn, refreshBtn, settingsBtn, closeBtn);
+    consoleHeadEl.append(titleWrap, actions);
+  }
+
+  function renderConsoleFooter() {
+    if (!consoleFootEl) return;
+    const doc = consoleFootEl.ownerDocument;
+    consoleFootEl.replaceChildren();
+
+    const left = doc.createElement('span');
+    if (backendSummary?.notify) {
+      const n = backendSummary.notify;
+      const linkStatus = n.enabled
+        ? n.extNotifyAvailable
+          ? '通知联动就绪'
+          : '未检测到 ext-notify'
+        : '后台通知已关闭';
+      const checkTime = formatDateTimeShort(n.lastCheckAt);
+      left.textContent = checkTime ? `${linkStatus} · 最近巡检 ${checkTime}` : linkStatus;
+    } else {
+      left.textContent = getMonitorConfig().notify.enabled ? '后台通知已启用' : '后台通知已关闭';
+    }
+
+    const right = doc.createElement('span');
+    right.textContent = `全局默认提醒：${getDefaultRemindDays().join(', ')} 天`;
+    consoleFootEl.append(left, right);
+  }
+
+  function matchesStatusFilter(item, filterStatus) {
+    if (filterStatus === 'all') return true;
+    if (filterStatus === 'expired') return item.status === 'expired';
+    if (filterStatus === 'urgent') return item.status === 'critical' || item.status === 'warning';
+    if (filterStatus === 'normal') return item.status === 'normal';
+    if (filterStatus === 'disabled') return item.status === 'disabled';
+    return true;
+  }
+
+  function renderConsoleListView(evaluated) {
+    const doc = consoleBodyEl.ownerDocument;
+    consoleBodyEl.replaceChildren();
+    consoleBodyEl.dataset.view = 'list';
+
+    const { items, counts } = evaluated;
+    const toolbar = doc.createElement('div');
+    toolbar.className = 'sm-console-toolbar';
+
+    const pills = doc.createElement('div');
+    pills.className = 'sm-filter-pills';
+    const filterSpecs = [
+      ['all', `全部 (${counts.total})`],
+      ['expired', `已过期 (${counts.expired})`],
+      ['urgent', `临期/紧急 (${counts.critical + counts.warning})`],
+      ['normal', `正常 (${counts.normal})`],
+      ['disabled', `已停用 (${counts.disabled})`],
+    ];
+    for (const [key, label] of filterSpecs) {
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = `sm-filter-pill${consoleFilterStatus === key ? ' is-active' : ''}`;
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        consoleFilterStatus = key;
+        renderConsole({ preserveEditor: false });
+      });
+      pills.append(btn);
+    }
+
+    const filterRow = doc.createElement('div');
+    filterRow.className = 'sm-filter-inputs';
+
+    const searchInput = doc.createElement('input');
+    searchInput.type = 'search';
+    searchInput.className = 'sm-input sm-search-input';
+    searchInput.placeholder = '搜索名称、费用或备注…';
+    searchInput.value = consoleSearch;
+    searchInput.setAttribute('aria-label', '搜索监控项');
+    searchInput.addEventListener('input', () => {
+      consoleSearch = searchInput.value;
+      renderConsoleListOnly(getEvaluated());
+    });
+
+    const catSelect = doc.createElement('select');
+    catSelect.className = 'sm-select sm-cat-select';
+    catSelect.setAttribute('aria-label', '按分类筛选');
+    const allOpt = doc.createElement('option');
+    allOpt.value = 'all';
+    allOpt.textContent = '全部分类';
+    catSelect.append(allOpt);
+    for (const [key, spec] of Object.entries(CATEGORIES)) {
+      const opt = doc.createElement('option');
+      opt.value = key;
+      opt.textContent = spec.label;
+      catSelect.append(opt);
+    }
+    catSelect.value = consoleFilterCategory;
+    catSelect.addEventListener('change', () => {
+      consoleFilterCategory = catSelect.value || 'all';
+      renderConsoleListOnly(getEvaluated());
+    });
+
+    filterRow.append(searchInput, catSelect);
+    toolbar.append(pills, filterRow);
+
+    const listWrap = doc.createElement('div');
+    listWrap.className = 'sm-console-list';
+    listWrap.dataset.role = 'console-list';
+
+    consoleBodyEl.append(toolbar, listWrap);
+    populateConsoleList(listWrap, items);
+  }
+
+  function renderConsoleListOnly(evaluated) {
+    if (!consoleBodyEl) return;
+    const listWrap = consoleBodyEl.querySelector?.('[data-role="console-list"]');
+    if (!listWrap) return;
+    populateConsoleList(listWrap, evaluated.items);
+  }
+
+  function populateConsoleList(listWrap, allItems) {
+    const doc = listWrap.ownerDocument;
+    listWrap.replaceChildren();
+
+    const query = consoleSearch.trim().toLowerCase();
+    const filtered = allItems.filter(item => {
+      if (!matchesStatusFilter(item, consoleFilterStatus)) return false;
+      if (consoleFilterCategory !== 'all' && item.category !== consoleFilterCategory) return false;
+      if (query) {
+        const hay = `${item.name}\n${item.price}\n${item.note}\n${item.categoryLabel}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+
+    if (allItems.length === 0) {
+      const empty = doc.createElement('div');
+      empty.className = 'sm-empty-body';
+      const p = doc.createElement('p');
+      p.textContent = '监控台暂无任何监控项目。点击下方按钮添加你的第一个 VPS、订阅、域名或会员到期监控。';
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sm-btn sm-btn-primary';
+      btn.textContent = '+ 新建第一个监控项';
+      btn.addEventListener('click', () => {
+        openConsole({ view: 'editor', item: null });
+      });
+      empty.append(p, btn);
+      listWrap.append(empty);
+      return;
+    }
+
+    if (filtered.length === 0) {
+      const empty = doc.createElement('div');
+      empty.className = 'sm-empty-body';
+      const p = doc.createElement('p');
+      p.textContent = '没有符合当前筛选条件的监控项。';
+      const resetBtn = doc.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'sm-btn sm-btn-sm';
+      resetBtn.textContent = '清除筛选';
+      resetBtn.addEventListener('click', () => {
+        consoleFilterStatus = 'all';
+        consoleFilterCategory = 'all';
+        consoleSearch = '';
+        renderConsole({ preserveEditor: false });
+      });
+      empty.append(p, resetBtn);
+      listWrap.append(empty);
+      return;
+    }
+
+    for (const item of filtered) {
+      const card = doc.createElement('article');
+      card.className = 'sm-console-item';
+      card.dataset.status = item.status;
+      card.dataset.itemId = item.id;
+
+      const top = doc.createElement('div');
+      top.className = 'sm-console-item-top';
+
+      const titleRow = doc.createElement('div');
+      titleRow.className = 'sm-console-item-title-row';
+
+      const dot = doc.createElement('i');
+      dot.className = 'sm-dot';
+
+      const nameEl = doc.createElement('span');
+      nameEl.className = 'sm-console-item-name';
+      nameEl.textContent = item.name;
+
+      const catPill = doc.createElement('span');
+      catPill.className = 'sm-pill';
+      catPill.textContent = item.categoryShortLabel;
+
+      const statusPill = doc.createElement('span');
+      statusPill.className = 'sm-pill sm-pill-tone';
+      statusPill.textContent = statusBadgeText(item.status);
+
+      titleRow.append(dot, nameEl, catPill, statusPill);
+
+      const countdown = doc.createElement('span');
+      countdown.className = 'sm-console-item-countdown';
+      countdown.textContent = item.statusText;
+
+      top.append(titleRow, countdown);
+
+      const meta = doc.createElement('div');
+      meta.className = 'sm-console-item-meta';
+      const metaParts = [
+        `到期：${item.expireDate || '未设置'}`,
+        `周期：${item.cycleLabel}`,
+        item.price ? `费用：${item.price}` : null,
+        item.usesDefaultRemindDays ? '提醒：默认' : `提醒：${item.remindDays.join(', ')} 天`,
+      ].filter(Boolean);
+      for (const text of metaParts) {
+        const span = doc.createElement('span');
+        span.textContent = text;
+        meta.append(span);
+      }
+
+      card.append(top, meta);
+
+      if (item.note) {
+        const noteEl = doc.createElement('div');
+        noteEl.className = 'sm-console-item-note';
+        noteEl.textContent = item.note;
+        card.append(noteEl);
+      }
+
+      const actions = doc.createElement('div');
+      actions.className = 'sm-console-item-actions';
+
+      if (item.renewUrl) {
+        const link = doc.createElement('a');
+        link.className = 'sm-btn sm-btn-sm';
+        link.href = item.renewUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = '前往续费 ↗';
+        actions.append(link);
+      }
+
+      if (item.cycleMonths > 0 && item.validDate) {
+        const renewBtn = doc.createElement('button');
+        renewBtn.type = 'button';
+        renewBtn.className = 'sm-btn sm-btn-sm';
+        renewBtn.textContent = renewingId === item.id ? '顺延中…' : '顺延下期';
+        renewBtn.disabled = Boolean(renewingId) || consoleBusy;
+        renewBtn.addEventListener('click', () => {
+          void renewItem(item);
+        });
+        actions.append(renewBtn);
+      }
+
+      const toggleBtn = doc.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'sm-btn sm-btn-sm';
+      toggleBtn.textContent = item.enabled ? '停用' : '启用';
+      toggleBtn.disabled = consoleBusy;
+      toggleBtn.addEventListener('click', () => {
+        void toggleItemEnabled(item);
+      });
+      actions.append(toggleBtn);
+
+      const editBtn = doc.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'sm-btn sm-btn-sm';
+      editBtn.textContent = '编辑';
+      editBtn.disabled = consoleBusy;
+      editBtn.addEventListener('click', () => {
+        openConsole({ view: 'editor', item });
+      });
+      actions.append(editBtn);
+
+      const isConfirming = confirmDeleteId === item.id;
+      const delBtn = doc.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'sm-btn sm-btn-sm sm-btn-danger';
+      delBtn.textContent = isConfirming ? '确认删除？' : '删除';
+      delBtn.disabled = consoleBusy;
+      delBtn.addEventListener('click', () => {
+        if (confirmDeleteId === item.id) {
+          clearConfirmDelete();
+          void deleteItemById(item.id);
+        } else {
+          armConfirmDelete(item.id);
+          renderConsole({ preserveEditor: true });
+        }
+      });
+      actions.append(delBtn);
+
+      card.append(actions);
+      listWrap.append(card);
+    }
+  }
+
+  function renderConsoleEditorView() {
+    const doc = consoleBodyEl.ownerDocument;
+    consoleBodyEl.replaceChildren();
+    consoleBodyEl.dataset.view = 'editor';
+
+    const draft = consoleDraft || emptyDraft(null);
+    consoleDraft = draft;
+    const isEdit = Boolean(consoleEditingId);
+
+    const head = doc.createElement('div');
+    head.className = 'sm-editor-head';
+    const titleWrap = doc.createElement('div');
+    titleWrap.className = 'sm-editor-title-wrap';
+    const backBtn = doc.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'sm-icon-btn';
+    backBtn.textContent = '← 返回列表';
+    backBtn.disabled = consoleBusy;
+    backBtn.addEventListener('click', () => {
+      clearConfirmDelete();
+      consoleView = 'list';
+      consoleEditingId = null;
+      consoleDraft = null;
+      consoleError = '';
+      renderConsole({ preserveEditor: false });
+    });
+
+    const heading = doc.createElement('h3');
+    heading.className = 'sm-editor-title';
+    heading.textContent = isEdit ? '编辑监控项' : '新建监控项';
+    titleWrap.append(backBtn, heading);
+    head.append(titleWrap);
+
+    const form = doc.createElement('form');
+    form.className = 'sm-console-form';
+    form.noValidate = true;
+
+    const grid = doc.createElement('div');
+    grid.className = 'sm-form-grid';
+
+    const makeField = (labelText, { required = false, full = false, hint = '' } = {}) => {
+      const wrap = doc.createElement('div');
+      wrap.className = `sm-form-field${full ? ' is-full' : ''}`;
+      const label = doc.createElement('label');
+      label.className = 'sm-form-label';
+      label.append(doc.createTextNode(labelText));
+      if (required) {
+        const star = doc.createElement('i');
+        star.textContent = '*';
+        label.append(star);
+      }
+      wrap.append(label);
+      const attachHint = () => {
+        if (hint) {
+          const hintEl = doc.createElement('span');
+          hintEl.className = 'sm-form-hint';
+          hintEl.textContent = hint;
+          wrap.append(hintEl);
+        }
+      };
+      return { wrap, label, attachHint };
+    };
+
+    // Name
+    const nameField = makeField('名称', { required: true });
+    const nameInput = doc.createElement('input');
+    nameInput.type = 'text';
+    nameInput.className = 'sm-input';
+    nameInput.name = 'name';
+    nameInput.required = true;
+    nameInput.placeholder = '例如 香港 VPS / Claude Pro / 主域名';
+    nameInput.value = draft.name;
+    nameInput.addEventListener('input', () => {
+      draft.name = nameInput.value;
+    });
+    nameField.wrap.append(nameInput);
+    grid.append(nameField.wrap);
+
+    // Category
+    const catField = makeField('分类');
+    const catSelect = doc.createElement('select');
+    catSelect.className = 'sm-select';
+    catSelect.name = 'category';
+    for (const [key, spec] of Object.entries(CATEGORIES)) {
+      const opt = doc.createElement('option');
+      opt.value = key;
+      opt.textContent = spec.label;
+      catSelect.append(opt);
+    }
+    catSelect.value = Object.hasOwn(CATEGORIES, draft.category) ? draft.category : 'vps';
+    catSelect.addEventListener('change', () => {
+      draft.category = catSelect.value;
+    });
+    catField.wrap.append(catSelect);
+    grid.append(catField.wrap);
+
+    // Expire Date + quick shift buttons
+    const dateField = makeField('到期日期', { required: true });
+    const dateRow = doc.createElement('div');
+    dateRow.className = 'sm-date-row';
+    const dateInput = doc.createElement('input');
+    dateInput.type = 'date';
+    dateInput.className = 'sm-input';
+    dateInput.name = 'expireDate';
+    dateInput.required = true;
+    dateInput.value = draft.expireDate;
+    dateInput.addEventListener('input', () => {
+      draft.expireDate = dateInput.value;
+    });
+    dateRow.append(dateInput);
+
+    for (const [months, label] of [[1, '+1月'], [3, '+3月'], [12, '+1年']]) {
+      const qBtn = doc.createElement('button');
+      qBtn.type = 'button';
+      qBtn.className = 'sm-quick-btn';
+      qBtn.textContent = label;
+      qBtn.addEventListener('click', () => {
+        const base = parseCalendarDate(dateInput.value) || formatLocalDate();
+        const shifted = shiftCalendarMonths(base, months);
+        draft.expireDate = shifted.key;
+        dateInput.value = shifted.key;
+      });
+      dateRow.append(qBtn);
+    }
+    dateField.wrap.append(dateRow);
+    grid.append(dateField.wrap);
+
+    // Cycle
+    const cycleField = makeField('续费周期');
+    const cycleSelect = doc.createElement('select');
+    cycleSelect.className = 'sm-select';
+    cycleSelect.name = 'cycle';
+    for (const [key, spec] of Object.entries(CYCLES)) {
+      const opt = doc.createElement('option');
+      opt.value = key;
+      opt.textContent = spec.label;
+      cycleSelect.append(opt);
+    }
+    cycleSelect.value = Object.hasOwn(CYCLES, draft.cycle) ? draft.cycle : 'monthly';
+    cycleSelect.addEventListener('change', () => {
+      draft.cycle = cycleSelect.value;
+    });
+    cycleField.wrap.append(cycleSelect);
+    grid.append(cycleField.wrap);
+
+    // Price
+    const priceField = makeField('费用');
+    const priceInput = doc.createElement('input');
+    priceInput.type = 'text';
+    priceInput.className = 'sm-input';
+    priceInput.name = 'price';
+    priceInput.placeholder = '可选，例如 $5/月 或 ¥68/年';
+    priceInput.value = draft.price;
+    priceInput.addEventListener('input', () => {
+      draft.price = priceInput.value;
+    });
+    priceField.wrap.append(priceInput);
+    grid.append(priceField.wrap);
+
+    // Remind Days
+    const remindField = makeField('提前提醒天数', {
+      hint: `留空则继承全局默认（${getDefaultRemindDays().join(', ')} 天）`,
+    });
+    const remindInput = doc.createElement('input');
+    remindInput.type = 'text';
+    remindInput.className = 'sm-input';
+    remindInput.name = 'remindDays';
+    remindInput.placeholder = `留空使用全局默认（${getDefaultRemindDays().join(', ')}）`;
+    remindInput.value = draft.remindDays;
+    remindInput.addEventListener('input', () => {
+      draft.remindDays = remindInput.value;
+    });
+    remindField.wrap.append(remindInput);
+    remindField.attachHint();
+    grid.append(remindField.wrap);
+
+    // Renew URL
+    const urlField = makeField('续费链接', { full: true });
+    const urlInput = doc.createElement('input');
+    urlInput.type = 'url';
+    urlInput.className = 'sm-input';
+    urlInput.name = 'renewUrl';
+    urlInput.placeholder = '可选，https://…';
+    urlInput.value = draft.renewUrl;
+    urlInput.addEventListener('input', () => {
+      draft.renewUrl = urlInput.value;
+    });
+    urlField.wrap.append(urlInput);
+    grid.append(urlField.wrap);
+
+    // Note
+    const noteField = makeField('备注', { full: true });
+    const noteInput = doc.createElement('textarea');
+    noteInput.className = 'sm-textarea';
+    noteInput.name = 'note';
+    noteInput.rows = 2;
+    noteInput.placeholder = '可选，账号、IP 或续费说明';
+    noteInput.value = draft.note;
+    noteInput.addEventListener('input', () => {
+      draft.note = noteInput.value;
+    });
+    noteField.wrap.append(noteInput);
+    grid.append(noteField.wrap);
+
+    // Enabled switch
+    const enabledField = doc.createElement('div');
+    enabledField.className = 'sm-form-field is-full';
+    const switchLabel = doc.createElement('label');
+    switchLabel.className = 'sm-switch-row';
+    const enabledInput = doc.createElement('input');
+    enabledInput.type = 'checkbox';
+    enabledInput.name = 'enabled';
+    enabledInput.checked = draft.enabled !== false;
+    enabledInput.addEventListener('change', () => {
+      draft.enabled = enabledInput.checked;
+    });
+    switchLabel.append(enabledInput, doc.createTextNode('启用该监控项（参与首页展示与后台到期提醒）'));
+    enabledField.append(switchLabel);
+    grid.append(enabledField);
+
+    form.append(grid);
+
+    const errBanner = doc.createElement('div');
+    errBanner.className = 'sm-form-error';
+    errBanner.setAttribute('role', 'alert');
+    errBanner.hidden = !consoleError;
+    errBanner.textContent = consoleError || '';
+    form.append(errBanner);
+
+    const foot = doc.createElement('div');
+    foot.className = 'sm-editor-foot';
+
+    const leftGroup = doc.createElement('div');
+    leftGroup.className = 'sm-btn-group';
+    if (isEdit) {
+      const isConfirming = confirmDeleteId === consoleEditingId;
+      const delBtn = doc.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'sm-btn sm-btn-danger';
+      delBtn.textContent = isConfirming ? '确认删除此项？' : '删除此项';
+      delBtn.disabled = consoleBusy;
+      delBtn.addEventListener('click', () => {
+        if (confirmDeleteId === consoleEditingId) {
+          clearConfirmDelete();
+          void deleteItemById(consoleEditingId);
+        } else {
+          armConfirmDelete(consoleEditingId);
+          delBtn.textContent = '确认删除此项？';
+        }
+      });
+      leftGroup.append(delBtn);
+    }
+
+    const rightGroup = doc.createElement('div');
+    rightGroup.className = 'sm-btn-group';
+    const cancelBtn = doc.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'sm-btn';
+    cancelBtn.textContent = '取消';
+    cancelBtn.disabled = consoleBusy;
+    cancelBtn.addEventListener('click', () => {
+      clearConfirmDelete();
+      consoleView = 'list';
+      consoleEditingId = null;
+      consoleDraft = null;
+      consoleError = '';
+      renderConsole({ preserveEditor: false });
+    });
+
+    const submitBtn = doc.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = 'sm-btn sm-btn-primary';
+    submitBtn.disabled = consoleBusy;
+    submitBtn.textContent = consoleBusy ? '保存中…' : isEdit ? '保存修改' : '添加监控项';
+
+    rightGroup.append(cancelBtn, submitBtn);
+    foot.append(leftGroup, rightGroup);
+    form.append(foot);
+
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      void saveItemDraft({
+        ...draft,
+        ...(consoleEditingId ? { id: consoleEditingId } : {}),
+      });
+    });
+
+    consoleBodyEl.append(head, form);
+  }
+
+  function renderConsole({ preserveEditor = false } = {}) {
+    if (!consoleBackdropEl || !consoleOpen) return;
+    const evaluated = getEvaluated();
+    renderConsoleHeader(evaluated);
+    renderConsoleFooter();
+
+    if (consoleView === 'editor') {
+      if (preserveEditor && consoleBodyEl?.dataset?.view === 'editor') {
+        return;
+      }
+      renderConsoleEditorView();
+      return;
+    }
+
+    renderConsoleListView(evaluated);
+  }
+
   function renderStageOnlyIfOpen() {
     if (!rootEl || stagedSlotId === null) return;
     const evaluated = getEvaluated();
@@ -2087,13 +3601,17 @@ export function createMonitorFrontend() {
     const evaluated = getEvaluated();
     const slots = buildStageSlots(evaluated.items, display);
 
-    const leadStatus = evaluated.items[0]?.enabled ? evaluated.items[0].status : 'normal';
+    const leadStatus = evaluated.items.find(it => it.enabled)?.status || 'normal';
     if (grabberDotEl) {
       grabberDotEl.dataset.status = leadStatus;
     }
 
+    renderLauncher(evaluated);
     renderStrip(slots, evaluated);
     renderStageCard(slots, evaluated);
+    if (consoleOpen) {
+      renderConsole({ preserveEditor: true });
+    }
     syncVisibilityAttributes();
   }
 
@@ -2132,9 +3650,30 @@ export function createMonitorFrontend() {
       grabber.append(grabberDotEl);
       sensorEl.append(grabber);
 
+      dockEl = doc.createElement('div');
+      dockEl.className = 'sm-dock';
+
+      launcherEl = doc.createElement('button');
+      launcherEl.type = 'button';
+      launcherEl.className = 'sm-console-launcher';
+      launcherEl.setAttribute('aria-haspopup', 'dialog');
+      launcherEl.setAttribute('aria-expanded', 'false');
+      launcherDotEl = doc.createElement('span');
+      launcherDotEl.className = 'sm-launcher-icon';
+      launcherDotEl.append(createConsoleIcon(doc));
+      const launcherLabel = doc.createElement('span');
+      launcherLabel.className = 'sm-launcher-label';
+      launcherLabel.textContent = '监控台';
+      launcherBadgeEl = doc.createElement('span');
+      launcherBadgeEl.className = 'sm-launcher-badge';
+      launcherBadgeEl.textContent = '0';
+      launcherEl.append(launcherDotEl, launcherLabel, launcherBadgeEl);
+
       stripEl = doc.createElement('aside');
       stripEl.className = 'sm-strip';
       stripEl.setAttribute('aria-label', '到期监控台前调度列表');
+
+      dockEl.append(launcherEl, stripEl);
 
       stageWrapEl = doc.createElement('div');
       stageWrapEl.className = 'sm-stage-wrap';
@@ -2146,8 +3685,41 @@ export function createMonitorFrontend() {
       stageCardEl.setAttribute('aria-label', '到期监控详情');
       stageWrapEl.append(stageCardEl);
 
-      rootEl.append(sensorEl, stripEl, stageWrapEl);
+      consoleBackdropEl = doc.createElement('div');
+      consoleBackdropEl.className = 'sm-console-backdrop';
+      consoleBackdropEl.hidden = true;
+
+      consoleDialogEl = doc.createElement('section');
+      consoleDialogEl.className = 'sm-console-dialog';
+      consoleDialogEl.setAttribute('role', 'dialog');
+      consoleDialogEl.setAttribute('aria-modal', 'true');
+      consoleDialogEl.setAttribute('aria-label', '到期监控台');
+
+      consoleHeadEl = doc.createElement('header');
+      consoleHeadEl.className = 'sm-console-head';
+      consoleBodyEl = doc.createElement('div');
+      consoleBodyEl.className = 'sm-console-body';
+      consoleFootEl = doc.createElement('footer');
+      consoleFootEl.className = 'sm-console-foot';
+
+      consoleDialogEl.append(consoleHeadEl, consoleBodyEl, consoleFootEl);
+      consoleBackdropEl.append(consoleDialogEl);
+
+      rootEl.append(sensorEl, dockEl, stageWrapEl, consoleBackdropEl);
       container.append(rootEl);
+
+      launcherEl.addEventListener('click', () => {
+        if (consoleOpen) closeConsole();
+        else openConsole({ view: 'list' });
+      });
+
+      consoleBackdropEl.addEventListener('pointerdown', event => {
+        const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+        if (path.includes(consoleDialogEl) || event.target === consoleDialogEl) return;
+        if (event.target === consoleBackdropEl || !path.includes(consoleDialogEl)) {
+          closeConsole();
+        }
+      });
 
       const onEnter = () => showPeek();
       const onLeave = () => schedulePeekHide();
@@ -2168,13 +3740,33 @@ export function createMonitorFrontend() {
       const onDocPointerDown = event => {
         if (!active || stagedSlotId === null) return;
         const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
-        if (path.includes(stageCardEl) || path.includes(stripEl) || path.includes(sensorEl)) {
+        if (
+          path.includes(stageCardEl) ||
+          path.includes(stripEl) ||
+          path.includes(sensorEl) ||
+          path.includes(launcherEl) ||
+          path.includes(consoleDialogEl)
+        ) {
           return;
         }
         closeStage();
       };
       const onKeyDown = event => {
-        if (event.key === 'Escape' && stagedSlotId !== null) {
+        if (event.key !== 'Escape') return;
+        if (consoleOpen) {
+          if (consoleView === 'editor') {
+            clearConfirmDelete();
+            consoleView = 'list';
+            consoleEditingId = null;
+            consoleDraft = null;
+            consoleError = '';
+            renderConsole({ preserveEditor: false });
+          } else {
+            closeConsole();
+          }
+          return;
+        }
+        if (stagedSlotId !== null) {
           closeStage();
         }
       };
@@ -2218,7 +3810,6 @@ export function createMonitorFrontend() {
     update(ctx) {
       if (!active) return;
       currentCtx = ctx;
-      backendSummary = null;
       if (ctx.theme?.get) {
         currentHostTheme = ctx.theme.get();
         if (rootEl) rootEl.dataset.theme = currentHostTheme;
@@ -2230,6 +3821,7 @@ export function createMonitorFrontend() {
       active = false;
       cancelClosing();
       clearPeekTimer();
+      clearConfirmDelete();
       abortController?.abort();
       abortController = null;
       for (const fn of cleanups.splice(0)) {
@@ -2244,9 +3836,18 @@ export function createMonitorFrontend() {
       rootEl = null;
       sensorEl = null;
       grabberDotEl = null;
+      dockEl = null;
+      launcherEl = null;
+      launcherDotEl = null;
+      launcherBadgeEl = null;
       stripEl = null;
       stageWrapEl = null;
       stageCardEl = null;
+      consoleBackdropEl = null;
+      consoleDialogEl = null;
+      consoleHeadEl = null;
+      consoleBodyEl = null;
+      consoleFootEl = null;
       styleEl = null;
       backendSummary = null;
       currentHostTheme = 'light';
@@ -2254,6 +3855,16 @@ export function createMonitorFrontend() {
       stagedItemId = null;
       overviewMode = false;
       peekVisible = false;
+      consoleOpen = false;
+      consoleView = 'list';
+      consoleEditingId = null;
+      consoleDraft = null;
+      consoleFilterStatus = 'all';
+      consoleFilterCategory = 'all';
+      consoleSearch = '';
+      consoleError = '';
+      consoleBusy = false;
+      consoleCheckBusy = false;
       currentCtx = null;
     },
   };

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
 import {
   advanceExpireDate,
@@ -5,9 +6,11 @@ import {
   evaluateMonitorState,
   formatAlertNotification,
   formatSummaryNotification,
+  normalizeMonitorItem,
+  normalizeStoredItem,
   shouldSendDigest,
 } from './core.mjs';
-import { manifest, readMonitorConfig } from './settings.mjs';
+import { manifest, readLegacyItems, readMonitorConfig } from './settings.mjs';
 
 export const NOTIFY_CHANNEL = 'startpage.ext-notify.send';
 export { manifest };
@@ -126,7 +129,12 @@ function createChannelNotifier(timeoutMs) {
 
 function normalizeStorage(rawDoc) {
   const raw = isObject(rawDoc?.data) ? rawDoc.data : isObject(rawDoc) ? rawDoc : {};
+  const items = Array.isArray(raw.items)
+    ? raw.items.filter(isObject).map((it, idx) => normalizeStoredItem(it, `item-${idx + 1}`))
+    : [];
   return {
+    itemsInitialized: raw.itemsInitialized === true,
+    items,
     notified: isObject(raw.notified) ? { ...raw.notified } : {},
     lastDigestDate: typeof raw.lastDigestDate === 'string' ? raw.lastDigestDate : '',
     lastCheckAt: typeof raw.lastCheckAt === 'string' ? raw.lastCheckAt : null,
@@ -157,7 +165,6 @@ export function createMonitorBackend(dependencies = {}) {
         cleanup?.();
 
         let currentCtx = ctx;
-        let configOverride = null;
         let active = true;
         let lifecycle = new AbortController();
         let timer = null;
@@ -165,19 +172,7 @@ export function createMonitorBackend(dependencies = {}) {
         const unregister = [];
 
         function getSavedConfig() {
-          return configOverride ?? currentCtx.config;
-        }
-
-        async function readStorage() {
-          if (!currentCtx.storage || typeof currentCtx.storage.read !== 'function') {
-            return normalizeStorage(null);
-          }
-          try {
-            const doc = await currentCtx.storage.read();
-            return normalizeStorage(doc);
-          } catch {
-            return normalizeStorage(null);
-          }
+          return currentCtx.config;
         }
 
         async function writeStorage(data) {
@@ -189,10 +184,74 @@ export function createMonitorBackend(dependencies = {}) {
           }
         }
 
+        async function writeStorageOrThrow(data) {
+          if (!currentCtx.storage || typeof currentCtx.storage.write !== 'function') {
+            const err = new Error('当前环境未提供持久化存储服务。');
+            err.code = 'storage-unavailable';
+            throw err;
+          }
+          await currentCtx.storage.write(data);
+        }
+
+        async function readStorage({ migrateLegacy = true } = {}) {
+          let storage;
+          if (!currentCtx.storage || typeof currentCtx.storage.read !== 'function') {
+            storage = normalizeStorage(null);
+          } else {
+            try {
+              const doc = await currentCtx.storage.read();
+              storage = normalizeStorage(doc);
+            } catch {
+              storage = normalizeStorage(null);
+            }
+          }
+
+          if (!storage.itemsInitialized && migrateLegacy) {
+            const legacy = readLegacyItems(getSavedConfig());
+            if (legacy.length > 0) {
+              storage.items = legacy.map((it, idx) => normalizeStoredItem(it, `item-${idx + 1}`));
+              storage.itemsInitialized = true;
+              await writeStorage(storage);
+            }
+          }
+
+          return storage;
+        }
+
         function enqueue(task) {
           const next = checkQueue.then(task);
           checkQueue = next.catch(() => {});
           return next;
+        }
+
+        function buildSummaryPayload(config, evaluated, storage) {
+          return {
+            ok: true,
+            ...evaluated,
+            display: config.display,
+            notify: {
+              enabled: config.notify.enabled,
+              profile: config.notify.profile,
+              defaultRemindDays: config.notify.defaultRemindDays,
+              checkIntervalMinutes: config.notify.checkIntervalMinutes,
+              digestMode: config.notify.digestMode,
+              digestHour: config.notify.digestHour,
+              extNotifyAvailable: Boolean(isNotifyAvailable()),
+              lastCheckAt: storage.lastCheckAt,
+              lastNotifyAt: storage.lastNotifyAt,
+              lastNotifyResult: storage.lastNotifyResult,
+            },
+          };
+        }
+
+        function storageErrorResponse(error) {
+          if (error && error.code === 'storage-unavailable') {
+            return { status: 503, body: { ok: false, error: error.message || '持久化存储不可用。' } };
+          }
+          return {
+            status: 500,
+            body: { ok: false, error: error instanceof Error ? error.message : '保存监控数据失败。' },
+          };
         }
 
         async function runCheck({ draftConfig, isDraft = false, forceAlerts = true } = {}) {
@@ -201,8 +260,8 @@ export function createMonitorBackend(dependencies = {}) {
           }
           const config = readMonitorConfig(draftConfig ?? getSavedConfig());
           const nowMs = now();
-          const evaluated = evaluateMonitorState(config, nowMs);
           const storage = await readStorage();
+          const evaluated = evaluateMonitorState(config, nowMs, storage.items);
           const due = collectDueAlerts(evaluated, storage);
           const shouldPersist = !isDraft;
 
@@ -356,7 +415,8 @@ export function createMonitorBackend(dependencies = {}) {
           }
           const draftConfig = isObject(payload?.draft) ? payload.draft : undefined;
           const config = readMonitorConfig(draftConfig ?? getSavedConfig());
-          const evaluated = evaluateMonitorState(config, now());
+          const storage = await readStorage();
+          const evaluated = evaluateMonitorState(config, now(), storage.items);
           const summary = formatSummaryNotification(evaluated);
           const res = await sendNotification(
             {
@@ -404,25 +464,173 @@ export function createMonitorBackend(dependencies = {}) {
           return enqueue(() => runCheck({ draftConfig, isDraft, forceAlerts: true }));
         }
 
+        async function handleSaveItem(payload) {
+          if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
+          if (!isObject(payload)) {
+            return { status: 400, body: { ok: false, error: '请求参数无效。' } };
+          }
+
+          const storage = await readStorage();
+          const targetId = typeof payload.id === 'string' && payload.id.trim() ? payload.id.trim() : '';
+          const timestamp = new Date(now()).toISOString();
+          let savedItem;
+
+          if (targetId) {
+            const index = storage.items.findIndex(item => item.id === targetId);
+            if (index < 0) {
+              return { status: 404, body: { ok: false, error: '未找到对应的监控项。' } };
+            }
+            const existing = storage.items[index];
+            const norm = normalizeMonitorItem(payload, { existingId: targetId });
+            if (!norm.ok) {
+              return { status: 400, body: { ok: false, error: norm.error } };
+            }
+            savedItem = {
+              ...norm.item,
+              createdAt: existing.createdAt || timestamp,
+              updatedAt: timestamp,
+            };
+            storage.items = storage.items.map((item, idx) => (idx === index ? savedItem : item));
+            if (existing.expireDate !== savedItem.expireDate && Object.hasOwn(storage.notified, targetId)) {
+              delete storage.notified[targetId];
+            }
+          } else {
+            const existingIds = new Set(storage.items.map(item => item.id));
+            const generateId = () => {
+              let id = `mon-${randomUUID().slice(0, 8)}`;
+              while (existingIds.has(id)) {
+                id = `mon-${randomUUID().slice(0, 8)}`;
+              }
+              return id;
+            };
+            const norm = normalizeMonitorItem(payload, { generateId });
+            if (!norm.ok) {
+              return { status: 400, body: { ok: false, error: norm.error } };
+            }
+            savedItem = {
+              ...norm.item,
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            };
+            storage.items = [...storage.items, savedItem];
+          }
+
+          storage.itemsInitialized = true;
+          try {
+            await writeStorageOrThrow(storage);
+          } catch (error) {
+            return storageErrorResponse(error);
+          }
+
+          const config = readMonitorConfig(getSavedConfig());
+          const evaluated = evaluateMonitorState(config, now(), storage.items);
+          const evaluatedItem = evaluated.items.find(item => item.id === savedItem.id) || null;
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              item: evaluatedItem,
+              message: targetId ? `已保存「${savedItem.name}」` : `已添加「${savedItem.name}」`,
+              summary: buildSummaryPayload(config, evaluated, storage),
+            },
+          };
+        }
+
+        async function handleDeleteItem(payload) {
+          if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
+          if (!isObject(payload) || typeof payload.id !== 'string' || !payload.id.trim()) {
+            return { status: 400, body: { ok: false, error: '缺少监控项 ID。' } };
+          }
+          const targetId = payload.id.trim();
+          const storage = await readStorage();
+          const index = storage.items.findIndex(item => item.id === targetId);
+          if (index < 0) {
+            return { status: 404, body: { ok: false, error: '未找到对应的监控项。' } };
+          }
+          const removed = storage.items[index];
+          storage.items = storage.items.filter((_, idx) => idx !== index);
+          if (Object.hasOwn(storage.notified, targetId)) {
+            delete storage.notified[targetId];
+          }
+          storage.itemsInitialized = true;
+
+          try {
+            await writeStorageOrThrow(storage);
+          } catch (error) {
+            return storageErrorResponse(error);
+          }
+
+          const config = readMonitorConfig(getSavedConfig());
+          const evaluated = evaluateMonitorState(config, now(), storage.items);
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              id: targetId,
+              message: `已删除「${removed.name || targetId}」`,
+              summary: buildSummaryPayload(config, evaluated, storage),
+            },
+          };
+        }
+
+        async function handleToggleItem(payload) {
+          if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
+          if (
+            !isObject(payload) ||
+            typeof payload.id !== 'string' ||
+            !payload.id.trim() ||
+            typeof payload.enabled !== 'boolean'
+          ) {
+            return { status: 400, body: { ok: false, error: '请求参数无效。' } };
+          }
+          const targetId = payload.id.trim();
+          const storage = await readStorage();
+          const index = storage.items.findIndex(item => item.id === targetId);
+          if (index < 0) {
+            return { status: 404, body: { ok: false, error: '未找到对应的监控项。' } };
+          }
+          const currentItem = storage.items[index];
+          const updatedItem = {
+            ...currentItem,
+            enabled: payload.enabled,
+            updatedAt: new Date(now()).toISOString(),
+          };
+          storage.items = storage.items.map((item, idx) => (idx === index ? updatedItem : item));
+          storage.itemsInitialized = true;
+
+          try {
+            await writeStorageOrThrow(storage);
+          } catch (error) {
+            return storageErrorResponse(error);
+          }
+
+          const config = readMonitorConfig(getSavedConfig());
+          const evaluated = evaluateMonitorState(config, now(), storage.items);
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              id: targetId,
+              enabled: payload.enabled,
+              message: `已${payload.enabled ? '启用' : '停用'}「${updatedItem.name || targetId}」`,
+              summary: buildSummaryPayload(config, evaluated, storage),
+            },
+          };
+        }
+
         async function handleRenew(payload) {
           if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
           if (!isObject(payload) || typeof payload.id !== 'string' || !payload.id.trim()) {
             return { status: 400, body: { ok: false, error: '缺少监控项 ID。' } };
           }
           const targetId = payload.id.trim();
-          const saved = getSavedConfig();
-          const rawItems = isObject(saved?.items) ? saved.items : {};
-          const rawList = Array.isArray(rawItems.list) ? rawItems.list : [];
-          const index = rawList.findIndex((item, idx) => {
-            if (!isObject(item)) return false;
-            const itemId = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `item-${idx + 1}`;
-            return itemId === targetId;
-          });
+          const storage = await readStorage();
+          const index = storage.items.findIndex(item => item.id === targetId);
           if (index < 0) {
             return { status: 404, body: { ok: false, error: '未找到对应的监控项。' } };
           }
 
-          const currentItem = rawList[index];
+          const currentItem = storage.items[index];
           const previousExpireDate = typeof currentItem.expireDate === 'string' ? currentItem.expireDate.trim() : '';
           const nextExpireDate = advanceExpireDate(previousExpireDate, currentItem.cycle);
           if (!nextExpireDate) {
@@ -432,22 +640,25 @@ export function createMonitorBackend(dependencies = {}) {
             };
           }
 
-          const nextList = rawList.map((item, idx) =>
-            idx === index ? { ...item, expireDate: nextExpireDate } : item,
-          );
-          const nextItems = { ...rawItems, list: nextList };
-          const nextFull = { ...saved, items: nextItems };
-          configOverride = nextFull;
-          await currentCtx.setConfig({ items: nextItems });
-
-          const storage = await readStorage();
+          const updatedItem = {
+            ...currentItem,
+            expireDate: nextExpireDate,
+            updatedAt: new Date(now()).toISOString(),
+          };
+          storage.items = storage.items.map((item, idx) => (idx === index ? updatedItem : item));
+          storage.itemsInitialized = true;
           if (Object.hasOwn(storage.notified, targetId)) {
             delete storage.notified[targetId];
-            await writeStorage(storage);
           }
 
-          const nextFullConfig = readMonitorConfig(nextFull);
-          const evaluated = evaluateMonitorState(nextFullConfig, now());
+          try {
+            await writeStorageOrThrow(storage);
+          } catch (error) {
+            return storageErrorResponse(error);
+          }
+
+          const config = readMonitorConfig(getSavedConfig());
+          const evaluated = evaluateMonitorState(config, now(), storage.items);
           return {
             status: 200,
             body: {
@@ -456,7 +667,7 @@ export function createMonitorBackend(dependencies = {}) {
               previousExpireDate,
               expireDate: nextExpireDate,
               message: `已顺延「${currentItem.name || targetId}」至 ${nextExpireDate}`,
-              summary: evaluated,
+              summary: buildSummaryPayload(config, evaluated, storage),
             },
           };
         }
@@ -492,21 +703,51 @@ export function createMonitorBackend(dependencies = {}) {
               return;
             }
             const config = readMonitorConfig(getSavedConfig());
-            const evaluated = evaluateMonitorState(config, now());
-            const storage = await readStorage();
-            reply(res, 200, {
-              ok: true,
-              ...evaluated,
-              display: config.display,
-              notify: {
-                enabled: config.notify.enabled,
-                profile: config.notify.profile,
-                extNotifyAvailable: Boolean(isNotifyAvailable()),
-                lastCheckAt: storage.lastCheckAt,
-                lastNotifyAt: storage.lastNotifyAt,
-                lastNotifyResult: storage.lastNotifyResult,
-              },
-            });
+            const storage = await enqueue(() => readStorage());
+            const evaluated = evaluateMonitorState(config, now(), storage.items);
+            reply(res, 200, buildSummaryPayload(config, evaluated, storage));
+          }),
+        );
+
+        unregister.push(
+          ctx.route('POST', 'items/save', async (req, res) => {
+            let payload;
+            try {
+              payload = await readPayload(req, { allowEmpty: false });
+            } catch {
+              reply(res, 400, { ok: false, error: '请求参数无效。' });
+              return;
+            }
+            const outcome = await enqueue(() => handleSaveItem(payload));
+            reply(res, outcome.status, outcome.body);
+          }),
+        );
+
+        unregister.push(
+          ctx.route('POST', 'items/delete', async (req, res) => {
+            let payload;
+            try {
+              payload = await readPayload(req, { allowEmpty: false });
+            } catch {
+              reply(res, 400, { ok: false, error: '请求参数无效。' });
+              return;
+            }
+            const outcome = await enqueue(() => handleDeleteItem(payload));
+            reply(res, outcome.status, outcome.body);
+          }),
+        );
+
+        unregister.push(
+          ctx.route('POST', 'items/toggle', async (req, res) => {
+            let payload;
+            try {
+              payload = await readPayload(req, { allowEmpty: false });
+            } catch {
+              reply(res, 400, { ok: false, error: '请求参数无效。' });
+              return;
+            }
+            const outcome = await enqueue(() => handleToggleItem(payload));
+            reply(res, outcome.status, outcome.body);
           }),
         );
 
@@ -557,8 +798,9 @@ export function createMonitorBackend(dependencies = {}) {
           unregister.push(ctx.action('send-summary', invocation => runTestSummary(invocation)));
         }
 
-        // Mount-time check & schedule
+        // Mount-time migration, check & schedule
         scheduleTimer();
+        void enqueue(() => readStorage({ migrateLegacy: true }));
         if (readMonitorConfig(getSavedConfig()).notify.enabled && dependencies.autoCheckOnMount !== false) {
           void enqueue(() => runCheck({ forceAlerts: true }));
         }
@@ -581,7 +823,6 @@ export function createMonitorBackend(dependencies = {}) {
         updateHandler = nextCtx => {
           if (!active) return;
           currentCtx = nextCtx;
-          configOverride = null;
           scheduleTimer();
           if (readMonitorConfig(getSavedConfig()).notify.enabled && dependencies.autoCheckOnMount !== false) {
             void enqueue(() => runCheck({ forceAlerts: true }));

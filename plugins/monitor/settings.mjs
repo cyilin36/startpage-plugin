@@ -1,132 +1,48 @@
-import { CATEGORIES, CYCLES, DEFAULT_REMIND_DAYS, parseRemindDays } from './core.mjs';
-
-const categoryOptions = Object.entries(CATEGORIES).map(([value, item]) => ({
-  value,
-  label: item.label,
-}));
-
-const cycleOptions = Object.entries(CYCLES).map(([value, item]) => ({
-  value,
-  label: item.label,
-}));
+import { DEFAULT_REMIND_DAYS, parseRemindDays } from './core.mjs';
 
 export const settingsSchema = {
   version: 1,
   sections: [
     {
-      id: 'items',
-      title: '到期监控项',
-      description: '维护 VPS、域名、订阅与会员到期时间，首页台前调度卡片与后台巡检共用此列表。',
-      fields: [
-        {
-          key: 'items.list',
-          type: 'list',
-          label: '监控列表',
-          itemLabel: '监控项',
-          fields: [
-            {
-              key: 'name',
-              type: 'text',
-              label: '名称',
-              required: true,
-              placeholder: '例如 香港 VPS / Claude Pro / 主域名',
-            },
-            {
-              key: 'category',
-              type: 'select',
-              label: '分类',
-              default: 'vps',
-              options: categoryOptions,
-            },
-            {
-              key: 'expireDate',
-              type: 'text',
-              label: '到期日期',
-              required: true,
-              pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$',
-              placeholder: 'YYYY-MM-DD，例如 2027-03-15',
-            },
-            {
-              key: 'cycle',
-              type: 'select',
-              label: '续费周期',
-              default: 'monthly',
-              options: cycleOptions,
-            },
-            {
-              key: 'price',
-              type: 'text',
-              label: '费用',
-              placeholder: '可选，例如 $5/月 或 ¥68/年',
-            },
-            {
-              key: 'remindDays',
-              type: 'text',
-              label: '提前提醒天数',
-              placeholder: '留空使用全局默认（如 30,7,3,1,0）',
-            },
-            {
-              key: 'renewUrl',
-              type: 'text',
-              label: '续费链接',
-              placeholder: '可选，https://…',
-            },
-            {
-              key: 'note',
-              type: 'textarea',
-              label: '备注',
-              rows: 2,
-              placeholder: '可选，账号、IP 或续费说明',
-            },
-            {
-              key: 'enabled',
-              type: 'boolean',
-              label: '启用监控',
-              default: true,
-            },
-          ],
-        },
-      ],
-    },
-    {
       id: 'display',
-      title: '台前调度外观',
-      description: '参考 macOS 台前调度的侧边透视叠卡与平滑切卡交互。',
+      title: '外观与台前调度',
+      description: '配置监控台入口按钮与台前调度卡片的停靠侧、主题风格及显示行为；具体监控项目请在首页侧边的「监控台」弹窗中管理。',
       fields: [
         {
           key: 'display.enabled',
           type: 'boolean',
           label: '在首页显示台前调度卡片',
+          description: '关闭后仅隐藏侧边台前调度卡片，监控台入口按钮仍保留在侧边上方。',
           default: true,
         },
         {
           key: 'display.dockSide',
           type: 'select',
           label: '侧边停靠位置',
+          description: '控制监控台入口按钮与台前调度卡片停靠在屏幕左侧或右侧。',
           default: 'left',
           options: [
             { value: 'left', label: '屏幕左侧（推荐）' },
             { value: 'right', label: '屏幕右侧' },
           ],
-          visibleWhen: { key: 'display.enabled', equals: true },
         },
         {
           key: 'display.cardTheme',
           type: 'select',
-          label: '卡片材质风格',
+          label: '界面材质风格',
+          description: '作用于监控台入口、监控台弹窗与台前调度卡片。',
           default: 'glass-dark',
           options: [
             { value: 'glass-dark', label: '深色毛玻璃（推荐，适配壁纸首页）' },
             { value: 'glass-light', label: '浅色毛玻璃' },
             { value: 'auto', label: '跟随系统明暗主题' },
           ],
-          visibleWhen: { key: 'display.enabled', equals: true },
         },
         {
           key: 'display.autoHide',
           type: 'boolean',
           label: '自动隐藏（鼠标贴边呼出）',
-          description: '开启后侧边卡片默认收起，鼠标移至停靠边缘时滑出预览。',
+          description: '开启后侧边台前调度卡片默认收起，鼠标移至停靠边缘时滑出预览；监控台入口按钮始终保持可见。',
           default: false,
           visibleWhen: { key: 'display.enabled', equals: true },
         },
@@ -240,7 +156,7 @@ export const settingsSchema = {
           busyLabel: '发送中…',
           actionId: 'send-summary',
           backendRoute: 'test-summary',
-          description: '立即把当前监控列表状态汇总发送到通知渠道，可用于验证联动。',
+          description: '立即把监控台中的监控状态汇总发送到通知渠道，可用于验证联动。',
         },
       ],
     },
@@ -250,13 +166,13 @@ export const settingsSchema = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.0.1',
+  version: '1.1.0',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
   workArea: { anchor: 'fullscreen' },
   dynamicWorkArea: true,
-  description: '监控 VPS、订阅、域名等服务到期日期，以 macOS 台前调度风格在首页展示并联动通知插件告警。',
+  description: '监控 VPS、订阅、域名等服务到期日期，提供独立监控台配置与 macOS 台前调度风格首页卡片并联动通知插件告警。',
   settings: settingsSchema,
 };
 
@@ -270,11 +186,14 @@ function clampInt(value, min, max, fallback) {
   return Math.min(max, Math.max(min, Math.round(num)));
 }
 
-export function readMonitorConfig(rawConfig) {
+export function readLegacyItems(rawConfig) {
   const root = isObject(rawConfig) ? rawConfig : {};
   const rawItems = isObject(root.items) ? root.items : {};
-  const list = Array.isArray(rawItems.list) ? rawItems.list.filter(isObject) : [];
+  return Array.isArray(rawItems.list) ? rawItems.list.filter(isObject) : [];
+}
 
+export function readMonitorConfig(rawConfig) {
+  const root = isObject(rawConfig) ? rawConfig : {};
   const rawDisplay = isObject(root.display) ? root.display : {};
   const dockSide = rawDisplay.dockSide === 'right' ? 'right' : 'left';
   const cardTheme = ['glass-dark', 'glass-light', 'auto'].includes(rawDisplay.cardTheme)
@@ -310,7 +229,6 @@ export function readMonitorConfig(rawConfig) {
   };
 
   return {
-    items: { list },
     display,
     notify,
   };

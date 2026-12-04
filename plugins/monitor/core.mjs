@@ -149,6 +149,176 @@ export function safeHttpUrl(raw) {
   return '';
 }
 
+function normalizeRemindDaysInput(raw) {
+  if (raw === undefined || raw === null) return { ok: true, value: '' };
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) return { ok: true, value: '' };
+    const parsed = [];
+    for (const token of raw) {
+      const text = String(token).trim();
+      if (!/^\d+$/.test(text)) {
+        return {
+          ok: false,
+          error: '提前提醒天数格式无效，请输入逗号分隔的非负整数（如 30,7,3,1,0）。',
+        };
+      }
+      const value = Number.parseInt(text, 10);
+      if (!Number.isFinite(value) || value < 0 || value > 3650) {
+        return {
+          ok: false,
+          error: '提前提醒天数格式无效，请输入逗号分隔的非负整数（如 30,7,3,1,0）。',
+        };
+      }
+      parsed.push(value);
+    }
+    return {
+      ok: true,
+      value: [...new Set(parsed)].sort((a, b) => b - a).join(','),
+    };
+  }
+  if (typeof raw !== 'string') {
+    return {
+      ok: false,
+      error: '提前提醒天数格式无效，请输入逗号分隔的非负整数（如 30,7,3,1,0）。',
+    };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: '' };
+  const tokens = trimmed.split(/[\s,，、;；]+/).filter(Boolean);
+  if (tokens.length === 0) return { ok: true, value: '' };
+  const parsed = [];
+  for (const token of tokens) {
+    if (!/^\d+$/.test(token)) {
+      return {
+        ok: false,
+        error: '提前提醒天数格式无效，请输入逗号分隔的非负整数（如 30,7,3,1,0）。',
+      };
+    }
+    const value = Number.parseInt(token, 10);
+    if (!Number.isFinite(value) || value < 0 || value > 3650) {
+      return {
+        ok: false,
+        error: '提前提醒天数格式无效，请输入逗号分隔的非负整数（如 30,7,3,1,0）。',
+      };
+    }
+    parsed.push(value);
+  }
+  return {
+    ok: true,
+    value: [...new Set(parsed)].sort((a, b) => b - a).join(','),
+  };
+}
+
+export function normalizeMonitorItem(raw, { existingId, generateId } = {}) {
+  if (!isObject(raw)) {
+    return { ok: false, error: '监控项参数格式无效。' };
+  }
+
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (!name) {
+    return { ok: false, error: '请输入监控项名称。' };
+  }
+  if (name.length > 120) {
+    return { ok: false, error: '监控项名称不能超过 120 个字符。' };
+  }
+
+  const category = Object.hasOwn(CATEGORIES, raw.category) ? raw.category : 'other';
+  const cycle = Object.hasOwn(CYCLES, raw.cycle) ? raw.cycle : 'none';
+
+  const rawExpire = typeof raw.expireDate === 'string' ? raw.expireDate.trim() : '';
+  const parsedDate = parseCalendarDate(rawExpire);
+  if (!parsedDate) {
+    return { ok: false, error: '到期日期格式无效，请使用有效的 YYYY-MM-DD 日期。' };
+  }
+
+  const price = typeof raw.price === 'string' ? raw.price.trim() : '';
+  if (price.length > 60) {
+    return { ok: false, error: '费用说明不能超过 60 个字符。' };
+  }
+
+  const remindResult = normalizeRemindDaysInput(raw.remindDays);
+  if (!remindResult.ok) {
+    return remindResult;
+  }
+
+  const rawUrl = typeof raw.renewUrl === 'string' ? raw.renewUrl.trim() : '';
+  let renewUrl = '';
+  if (rawUrl) {
+    renewUrl = safeHttpUrl(rawUrl);
+    if (!renewUrl) {
+      return { ok: false, error: '续费链接仅支持 http:// 或 https:// 开头的有效地址。' };
+    }
+  }
+
+  const note = typeof raw.note === 'string' ? raw.note.trim() : '';
+  if (note.length > 1000) {
+    return { ok: false, error: '备注长度不能超过 1000 个字符。' };
+  }
+
+  const resolvedExisting = typeof existingId === 'string' && existingId.trim() ? existingId.trim() : '';
+  const resolvedRawId = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : '';
+  const id = resolvedExisting || resolvedRawId || (typeof generateId === 'function' ? String(generateId()) : '') || `item-${Date.now()}`;
+
+  return {
+    ok: true,
+    item: {
+      id,
+      name,
+      category,
+      expireDate: parsedDate.key,
+      cycle,
+      price,
+      remindDays: remindResult.value,
+      renewUrl,
+      note,
+      enabled: raw.enabled !== false,
+    },
+  };
+}
+
+export function normalizeStoredItem(raw, fallbackId = '') {
+  const item = isObject(raw) ? raw : {};
+  const id =
+    typeof item.id === 'string' && item.id.trim()
+      ? item.id.trim()
+      : typeof fallbackId === 'string' && fallbackId.trim()
+        ? fallbackId.trim()
+        : 'item-1';
+  const name = typeof item.name === 'string' ? item.name.trim() : '';
+  const category = Object.hasOwn(CATEGORIES, item.category) ? item.category : 'other';
+  const cycle = Object.hasOwn(CYCLES, item.cycle) ? item.cycle : 'none';
+  const expireDate = typeof item.expireDate === 'string' ? item.expireDate.trim() : '';
+  const price = typeof item.price === 'string' ? item.price.trim() : '';
+
+  let remindDays = '';
+  if (typeof item.remindDays === 'string') {
+    remindDays = item.remindDays.trim();
+  } else if (Array.isArray(item.remindDays) && item.remindDays.length > 0) {
+    const parsed = parseRemindDays(item.remindDays, []);
+    if (parsed.length > 0) remindDays = parsed.join(',');
+  }
+
+  const renewUrl = typeof item.renewUrl === 'string' ? item.renewUrl.trim() : '';
+  const note = typeof item.note === 'string' ? item.note.trim() : '';
+  const enabled = item.enabled !== false;
+
+  const out = {
+    id,
+    name,
+    category,
+    expireDate,
+    cycle,
+    price,
+    remindDays,
+    renewUrl,
+    note,
+    enabled,
+  };
+  if (typeof item.createdAt === 'string' && item.createdAt.trim()) out.createdAt = item.createdAt.trim();
+  if (typeof item.updatedAt === 'string' && item.updatedAt.trim()) out.updatedAt = item.updatedAt.trim();
+  return out;
+}
+
 export function evaluateItem(rawItem, today, defaultRemindDays = DEFAULT_REMIND_DAYS) {
   const item = isObject(rawItem) ? rawItem : {};
   const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : '';
@@ -162,7 +332,14 @@ export function evaluateItem(rawItem, today, defaultRemindDays = DEFAULT_REMIND_
   const renewUrl = safeHttpUrl(item.renewUrl);
   const note = typeof item.note === 'string' ? item.note.trim() : '';
   const enabled = item.enabled !== false;
-  const remindDays = parseRemindDays(item.remindDays, defaultRemindDays);
+  const remindDaysRaw =
+    typeof item.remindDays === 'string'
+      ? item.remindDays.trim()
+      : Array.isArray(item.remindDays) && item.remindDays.length > 0
+        ? parseRemindDays(item.remindDays, []).join(',')
+        : '';
+  const usesDefaultRemindDays = remindDaysRaw === '';
+  const remindDays = parseRemindDays(remindDaysRaw || item.remindDays, defaultRemindDays);
 
   const parsed = parseCalendarDate(expireDate);
   const validDate = parsed !== null;
@@ -238,6 +415,8 @@ export function evaluateItem(rawItem, today, defaultRemindDays = DEFAULT_REMIND_
     note,
     enabled,
     remindDays,
+    remindDaysRaw,
+    usesDefaultRemindDays,
     daysLeft,
     status,
     urgencyRank,
@@ -248,9 +427,13 @@ export function evaluateItem(rawItem, today, defaultRemindDays = DEFAULT_REMIND_
   };
 }
 
-export function evaluateMonitorState(config, nowMs = Date.now()) {
+export function evaluateMonitorState(config, nowMs = Date.now(), itemsOverride = undefined) {
   const today = formatLocalDate(nowMs);
-  const rawList = Array.isArray(config?.items?.list) ? config.items.list : [];
+  const rawList = Array.isArray(itemsOverride)
+    ? itemsOverride
+    : Array.isArray(config?.items?.list)
+      ? config.items.list
+      : [];
   const defaultRemindDays = parseRemindDays(config?.notify?.defaultRemindDays, DEFAULT_REMIND_DAYS);
 
   const items = rawList.map((raw, index) => {
