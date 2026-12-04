@@ -35,9 +35,10 @@ export const settingsSchema = {
           fields: [
             { key: 'name', type: 'text', label: '目标名称', required: true, placeholder: '例如 mail 或 飞书通知' },
             { key: 'preset', type: 'select', label: '渠道预设', options: presetOptions },
-            { key: 'url', type: 'text', label: 'Webhook 地址（机器人与通用 Webhook）', placeholder: 'http:// 或 https://…', secret: true },
-            { key: 'token', type: 'text', label: 'API 密钥（邮件必填，通用 Webhook 可选）', secret: true },
+            { key: 'url', type: 'text', label: 'Webhook / 推送地址（机器人、通用 Webhook、Push Lite）', placeholder: 'http:// 或 https://…', secret: true },
+            { key: 'token', type: 'text', label: 'API 密钥 / 令牌（邮件必填，通用 Webhook、Push Lite 可选）', secret: true },
             { key: 'secret', type: 'text', label: '签名密钥（飞书、钉钉可选）', secret: true },
+            { key: 'umo', type: 'text', label: '目标会话 ID（Push Lite）', placeholder: '在 AstrBot 目标会话执行 /sid 获取' },
             { key: 'from', type: 'text', label: '发件邮箱（邮件）', placeholder: 'notify@example.com' },
             { key: 'to', type: 'textarea', label: '收件邮箱（邮件，逗号或换行分隔）', rows: 2 },
           ],
@@ -144,7 +145,21 @@ function buildProfileFromRow(row, fallbackRow, { allowToArray = false } = {}) {
     return target;
   }
 
-  if (preset === 'push-lite') return target;
+  if (preset === 'push-lite') {
+    if (row.url !== undefined && typeof row.url !== 'string') invalid();
+    target.url = hasText(row.url)
+      ? row.url
+      : hasText(fallbackRow?.url)
+        ? fallbackRow.url
+        : row.url;
+    if (row.token !== undefined && typeof row.token !== 'string') invalid();
+    const rawToken = row.token === undefined ? fallbackRow?.token : row.token;
+    if (hasText(rawToken)) target.token = rawToken;
+    if (row.umo !== undefined && typeof row.umo !== 'string') invalid();
+    const rawUmo = row.umo === undefined ? fallbackRow?.umo : row.umo;
+    if (hasText(rawUmo)) target.umo = rawUmo.trim();
+    return target;
+  }
 
   if (row.url !== undefined && typeof row.url !== 'string') invalid();
   target.url = hasText(row.url)

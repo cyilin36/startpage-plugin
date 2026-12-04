@@ -7,7 +7,7 @@
       "id": "ext-notify",
       "dir": "plugins/notify",
       "name": "通知",
-      "version": "2.1.0",
+      "version": "2.2.0",
       "description": "服务端邮件、Webhook 与跨插件通知接口。",
       "tags": ["通知", "邮件", "Webhook"]
     },
@@ -15,8 +15,8 @@
       "id": "ext-notify-push-lite",
       "dir": "plugins/notify-push-lite",
       "name": "Push Lite 通知扩展",
-      "version": "2.1.0",
-      "description": "为通知插件接入 AstrBot Push Lite 的 JSON 文本推送。",
+      "version": "2.2.0",
+      "description": "为通知插件注入 AstrBot Push Lite 预设，无需单独配置。",
       "tags": ["通知", "AstrBot", "Webhook"],
       "prerequisites": [{ "id": "ext-notify", "name": "通知" }]
     }

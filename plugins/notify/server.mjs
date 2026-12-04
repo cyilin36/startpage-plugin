@@ -3,11 +3,12 @@ import { createNotifier, failure } from './core.mjs';
 import { readDeliveryConfig, resolveTestTarget, settingsSchema } from './settings.mjs';
 
 export const IN_PROCESS_CHANNEL = 'startpage.ext-notify.send';
+export const IN_PROCESS_STATUS_CHANNEL = 'startpage.ext-notify.status';
 
 export const manifest = {
   id: 'ext-notify',
   name: '通知',
-  version: '2.1.0',
+  version: '2.2.0',
   identifiers: [],
   description: '在服务端投递邮件和 Webhook 通知。',
   settings: settingsSchema,
@@ -94,6 +95,7 @@ export function createBackend(dependencies = {}) {
         const unregister = [];
         const testNotifiers = new Set();
         const local = channel(IN_PROCESS_CHANNEL);
+        const statusChannel = channel(IN_PROCESS_STATUS_CHANNEL);
         let active = true;
 
         async function runTest(payload) {
@@ -195,7 +197,18 @@ export function createBackend(dependencies = {}) {
             }
           });
         };
-        if (notifier.status().allowInProcess) local.subscribe(receive);
+        const receiveStatus = envelope => {
+          if (!active || !envelope || typeof envelope !== 'object' || typeof envelope.respond !== 'function') return;
+          try {
+            envelope.respond(notifier.status());
+          } catch {
+            /* A caller's callback must not crash the host. */
+          }
+        };
+        if (notifier.status().allowInProcess) {
+          local.subscribe(receive);
+          statusChannel.subscribe(receiveStatus);
+        }
 
         let cleaned = false;
         cleanup = () => {
@@ -203,6 +216,7 @@ export function createBackend(dependencies = {}) {
           cleaned = true;
           active = false;
           local.unsubscribe(receive);
+          statusChannel.unsubscribe(receiveStatus);
           notifier.close();
           for (const temp of testNotifiers) temp.close();
           testNotifiers.clear();
