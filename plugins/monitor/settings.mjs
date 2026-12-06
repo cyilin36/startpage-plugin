@@ -49,7 +49,7 @@ export const settingsSchema = {
           key: 'display.autoHide',
           type: 'boolean',
           label: '自动隐藏（鼠标贴边呼出）',
-          description: '开启后侧边台前调度卡片默认收起，鼠标移至停靠边缘时滑出预览；监控台入口按钮始终保持可见。',
+          description: '开启后侧边台前调度卡片默认收起，鼠标移至停靠边缘时滑出预览；宽屏下监控台入口按钮保持可见，窄屏/手机端会随卡片一同收起至侧边呼出。',
           default: false,
           visibleWhen: { key: 'display.enabled', equals: true },
         },
@@ -207,7 +207,7 @@ export const settingsSchema = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.3.0',
+  version: '1.3.1',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],

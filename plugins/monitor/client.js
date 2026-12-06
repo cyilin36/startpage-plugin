@@ -32,7 +32,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.3.0',
+  version: '1.3.1',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -81,7 +81,7 @@ export const manifest = {
             key: 'display.autoHide',
             type: 'boolean',
             label: '自动隐藏（鼠标贴边呼出）',
-            description: '开启后侧边台前调度卡片默认收起，鼠标移至停靠边缘时滑出预览；监控台入口按钮始终保持可见。',
+            description: '开启后侧边台前调度卡片默认收起，鼠标移至停靠边缘时滑出预览；宽屏下监控台入口按钮保持可见，窄屏/手机端会随卡片一同收起至侧边呼出。',
             default: false,
             visibleWhen: { key: 'display.enabled', equals: true },
           },
@@ -1027,8 +1027,11 @@ const STAGE_CSS = `
   transform: translate3d(0, -50%, 0);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 11px;
+  padding: 4px;
   max-height: calc(100vh - 96px);
+  perspective: 840px;
+  transform-style: preserve-3d;
   pointer-events: none;
   z-index: 3;
   transition: opacity 0.18s ease;
@@ -1047,18 +1050,72 @@ const STAGE_CSS = `
   align-items: flex-end;
 }
 
-/* Console Launcher Button (persistent above strip, follows dockSide) */
+/* Console Launcher Slot & Button (persistent above strip, follows dockSide) */
+.sm-launcher-slot {
+  position: relative;
+  flex: none;
+  width: clamp(148px, 12.5vw, 172px);
+  z-index: 4;
+  transform-style: preserve-3d;
+  pointer-events: auto;
+  transition: transform 0.44s var(--sm-spring), opacity 0.34s ease;
+}
+.sm-root[data-dock="left"] .sm-launcher-slot {
+  transform-origin: left center;
+  transform: rotateY(18deg) translateZ(0);
+}
+.sm-root[data-dock="right"] .sm-launcher-slot {
+  transform-origin: right center;
+  transform: rotateY(-18deg) translateZ(0);
+}
+.sm-root[data-launcher-collapsed="false"] .sm-launcher-slot {
+  transition-delay: 0ms;
+}
+.sm-root[data-dock="left"][data-launcher-collapsed="true"] .sm-launcher-slot {
+  transform: rotateY(28deg) translate3d(-135%, 0, -24px) scale(0.86);
+  opacity: 0;
+  pointer-events: none;
+  transition-delay: 0ms;
+}
+.sm-root[data-dock="right"][data-launcher-collapsed="true"] .sm-launcher-slot {
+  transform: rotateY(-28deg) translate3d(135%, 0, -24px) scale(0.86);
+  opacity: 0;
+  pointer-events: none;
+  transition-delay: 0ms;
+}
+.sm-launcher-slot:hover,
+.sm-launcher-slot:focus-within {
+  transition-delay: 0ms !important;
+}
+.sm-root[data-dock="left"][data-launcher-collapsed="false"] .sm-dock:hover .sm-launcher-slot:not(:hover):not(:focus-within) {
+  opacity: 0.82;
+  transform: rotateY(22deg) translate3d(-2px, 0, -8px) scale(0.96);
+}
+.sm-root[data-dock="right"][data-launcher-collapsed="false"] .sm-dock:hover .sm-launcher-slot:not(:hover):not(:focus-within) {
+  opacity: 0.82;
+  transform: rotateY(-22deg) translate3d(2px, 0, -8px) scale(0.96);
+}
+.sm-root[data-dock="left"][data-launcher-collapsed="false"] .sm-launcher-slot:hover,
+.sm-root[data-dock="left"][data-launcher-collapsed="false"] .sm-launcher-slot:focus-within {
+  transform: rotateY(2deg) translate3d(14px, -2px, 28px) scale(1.055);
+  z-index: 5;
+}
+.sm-root[data-dock="right"][data-launcher-collapsed="false"] .sm-launcher-slot:hover,
+.sm-root[data-dock="right"][data-launcher-collapsed="false"] .sm-launcher-slot:focus-within {
+  transform: rotateY(-2deg) translate3d(-14px, -2px, 28px) scale(1.055);
+  z-index: 5;
+}
+
 .sm-console-launcher {
   appearance: none;
   pointer-events: auto;
-  flex: none;
   position: relative;
-  z-index: 4;
-  display: inline-flex;
+  width: 100%;
+  display: flex;
   align-items: center;
   gap: 7px;
-  padding: 7px 11px;
-  border-radius: 999px;
+  padding: 9px 11px;
+  border-radius: 14px;
   border: 1px solid var(--sm-border);
   background: var(--sm-surface);
   backdrop-filter: blur(22px) saturate(165%);
@@ -1075,14 +1132,13 @@ const STAGE_CSS = `
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   touch-action: manipulation;
-  transition: transform 0.24s var(--sm-spring), background 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease;
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease;
 }
-.sm-console-launcher:hover,
-.sm-console-launcher:focus-visible {
+.sm-launcher-slot:hover .sm-console-launcher,
+.sm-launcher-slot:focus-within .sm-console-launcher {
   background: var(--sm-surface-hover);
   border-color: var(--sm-border-hover);
   box-shadow: inset 0 1px 0 var(--sm-highlight), var(--sm-hover-halo);
-  transform: translateY(-1px);
 }
 .sm-console-launcher:focus-visible {
   border-color: var(--sm-accent);
@@ -1106,6 +1162,7 @@ const STAGE_CSS = `
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  margin-left: auto;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -1127,8 +1184,7 @@ const STAGE_CSS = `
   display: flex;
   flex-direction: column;
   gap: 11px;
-  padding: 4px 4px 12px;
-  perspective: 840px;
+  padding: 0 0 8px;
   transform-style: preserve-3d;
   pointer-events: none;
 }
@@ -1156,6 +1212,9 @@ const STAGE_CSS = `
 .sm-root[data-collapsed="false"] .sm-slot {
   transition-delay: calc(var(--slot-i, 0) * 28ms);
 }
+.sm-root[data-narrow="true"][data-collapsed="false"] .sm-slot {
+  transition-delay: calc((var(--slot-i, 0) + 1) * 28ms);
+}
 .sm-root[data-dock="left"][data-collapsed="true"] .sm-slot {
   transform: rotateY(28deg) translate3d(-135%, 0, -24px) scale(0.86);
   opacity: 0;
@@ -1167,6 +1226,9 @@ const STAGE_CSS = `
   opacity: 0;
   pointer-events: none;
   transition-delay: calc(var(--slot-i, 0) * 16ms);
+}
+.sm-root[data-narrow="true"][data-collapsed="true"] .sm-slot {
+  transition-delay: calc((var(--slot-i, 0) + 1) * 16ms);
 }
 .sm-slot:hover,
 .sm-slot:focus-within {
@@ -1198,23 +1260,23 @@ const STAGE_CSS = `
 .sm-root[data-dock="right"] .sm-stack-back-1 { transform: translate3d(-5px, -5px, -10px); opacity: 0.78; }
 .sm-root[data-dock="right"] .sm-stack-back-2 { transform: translate3d(-10px, -10px, -20px); opacity: 0.48; }
 
-.sm-strip:hover .sm-slot:not(:hover):not(:focus-within):not(.is-staged) {
+.sm-root[data-collapsed="false"] .sm-dock:hover .sm-slot:not(:hover):not(:focus-within):not(.is-staged) {
   opacity: 0.82;
 }
-.sm-root[data-dock="left"] .sm-strip:hover .sm-slot:not(:hover):not(:focus-within):not(.is-staged) {
+.sm-root[data-dock="left"][data-collapsed="false"] .sm-dock:hover .sm-slot:not(:hover):not(:focus-within):not(.is-staged) {
   transform: rotateY(22deg) translate3d(-2px, 0, -8px) scale(0.96);
 }
-.sm-root[data-dock="right"] .sm-strip:hover .sm-slot:not(:hover):not(:focus-within):not(.is-staged) {
+.sm-root[data-dock="right"][data-collapsed="false"] .sm-dock:hover .sm-slot:not(:hover):not(:focus-within):not(.is-staged) {
   transform: rotateY(-22deg) translate3d(2px, 0, -8px) scale(0.96);
 }
 
-.sm-root[data-dock="left"] .sm-slot:hover,
-.sm-root[data-dock="left"] .sm-slot:focus-within {
+.sm-root[data-dock="left"][data-collapsed="false"] .sm-slot:hover,
+.sm-root[data-dock="left"][data-collapsed="false"] .sm-slot:focus-within {
   transform: rotateY(2deg) translate3d(14px, -2px, 28px) scale(1.055);
   z-index: 5;
 }
-.sm-root[data-dock="right"] .sm-slot:hover,
-.sm-root[data-dock="right"] .sm-slot:focus-within {
+.sm-root[data-dock="right"][data-collapsed="false"] .sm-slot:hover,
+.sm-root[data-dock="right"][data-collapsed="false"] .sm-slot:focus-within {
   transform: rotateY(-2deg) translate3d(-14px, -2px, 28px) scale(1.055);
   z-index: 5;
 }
@@ -2360,6 +2422,9 @@ const STAGE_CSS = `
 }
 
 @media (max-width: 1180px) {
+  .sm-launcher-slot {
+    width: 152px;
+  }
   .sm-slot {
     width: 152px;
     height: 68px;
@@ -2370,9 +2435,10 @@ const STAGE_CSS = `
 }
 
 @media (max-width: 720px) {
-  .sm-root[data-dock="left"] .sm-dock { left: 8px; gap: 8px; }
-  .sm-root[data-dock="right"] .sm-dock { right: 8px; gap: 8px; }
-  .sm-console-launcher { padding: 6px 9px; font-size: 11.5px; gap: 5px; }
+  .sm-root[data-dock="left"] .sm-dock { left: 8px; gap: 9px; }
+  .sm-root[data-dock="right"] .sm-dock { right: 8px; gap: 9px; }
+  .sm-launcher-slot { width: 156px; }
+  .sm-console-launcher { padding: 8px 10px; font-size: 11.5px; gap: 6px; }
   .sm-strip { gap: 9px; }
   .sm-slot { width: 156px; height: 66px; }
   .sm-slot.is-empty { height: 52px; }
@@ -2425,6 +2491,7 @@ const STAGE_CSS = `
 @media (prefers-reduced-motion: reduce) {
   .sm-strip,
   .sm-slot,
+  .sm-launcher-slot,
   .sm-stack-layer,
   .sm-grabber,
   .sm-console-launcher,
@@ -2453,6 +2520,7 @@ export function createMonitorFrontend() {
   let grabberEl = null;
   let grabberDotEl = null;
   let dockEl = null;
+  let launcherSlotEl = null;
   let launcherEl = null;
   let launcherDotEl = null;
   let launcherBadgeEl = null;
@@ -2755,27 +2823,51 @@ export function createMonitorFrontend() {
   }
 
   const NARROW_AUTO_HIDE_PX = 1380;
-  function isEffectiveAutoHide(display) {
-    if (display.autoHide) return true;
+  function isNarrowViewport() {
     const w = rootEl?.ownerDocument?.defaultView?.innerWidth;
     return typeof w === 'number' && w > 0 && w < NARROW_AUTO_HIDE_PX;
+  }
+  function isEffectiveAutoHide(display) {
+    return Boolean(display.autoHide) || isNarrowViewport();
   }
 
   function syncVisibilityAttributes() {
     if (!rootEl) return;
     const display = getDisplay();
+    const narrow = isNarrowViewport();
     const stripVisible = display.enabled;
+    const launcherAutoHide = narrow;
+    const stripAutoHide = display.autoHide || narrow;
+    const hasCollapsible = launcherAutoHide || (stripVisible && stripAutoHide);
+    if (!hasCollapsible && (peekVisible || peekPinned)) {
+      clearPeekTimer();
+      peekVisible = false;
+      peekPinned = false;
+    }
     const stageOpen = stagedSlotId !== null && stripVisible && !consoleOpen;
-    const effectiveAutoHide = isEffectiveAutoHide(display);
-    const collapsed = effectiveAutoHide && !peekVisible && !stageOpen;
+    const collapsed = hasCollapsible && !peekVisible && !stageOpen;
+    const stripCollapsed = stripVisible && stripAutoHide && collapsed;
+    const launcherCollapsed = launcherAutoHide && collapsed;
 
     rootEl.dataset.dock = display.dockSide;
     rootEl.dataset.surface = resolveSurfaceTheme(display.cardTheme, currentHostTheme);
-    rootEl.dataset.collapsed = collapsed ? 'true' : 'false';
+    rootEl.dataset.narrow = narrow ? 'true' : 'false';
+    rootEl.dataset.collapsed = stripCollapsed ? 'true' : 'false';
+    rootEl.dataset.launcherCollapsed = launcherCollapsed ? 'true' : 'false';
     rootEl.dataset.console = consoleOpen ? 'open' : 'closed';
     if (stripEl) stripEl.hidden = !stripVisible;
-    if (sensorEl) sensorEl.hidden = !stripVisible || !effectiveAutoHide;
-    if (grabberEl) grabberEl.setAttribute('aria-expanded', String(!collapsed));
+    if (sensorEl) sensorEl.hidden = !hasCollapsible;
+    if (grabberEl) {
+      grabberEl.setAttribute('aria-expanded', String(!collapsed));
+      grabberEl.setAttribute(
+        'aria-label',
+        narrow
+          ? stripVisible
+            ? '呼出监控台与到期监控卡片'
+            : '呼出监控台'
+          : '呼出到期监控卡片',
+      );
+    }
     if (stageWrapEl) stageWrapEl.hidden = !stageOpen;
     if (consoleBackdropEl) consoleBackdropEl.hidden = !consoleOpen;
     if (launcherEl) {
@@ -2812,8 +2904,15 @@ export function createMonitorFrontend() {
           return;
         }
       }
-      if (launcherEl) {
+      if (launcherEl && rootEl.dataset.launcherCollapsed !== 'true') {
         const r = launcherEl.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          currentCtx.reportWorkArea({ x: r.left, y: r.top, width: r.width, height: r.height });
+          return;
+        }
+      }
+      if (grabberEl && sensorEl && !sensorEl.hidden) {
+        const r = grabberEl.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
           currentCtx.reportWorkArea({ x: r.left, y: r.top, width: r.width, height: r.height });
           return;
@@ -3709,6 +3808,30 @@ export function createMonitorFrontend() {
     const isRight = display.dockSide === 'right';
     const center = (slots.length - 1) / 2;
 
+    if (shouldPlayEntrance && launcherSlotEl && typeof launcherSlotEl.animate === 'function') {
+      const edgeX = isRight ? 36 : -36;
+      const startTilt = isRight ? -28 : 28;
+      const restTilt = isRight ? -18 : 18;
+      launcherSlotEl.animate(
+        [
+          {
+            opacity: 0,
+            transform: `rotateY(${startTilt}deg) translate3d(${edgeX}px, 10px, -20px) scale(0.88)`,
+          },
+          {
+            opacity: 1,
+            transform: `rotateY(${restTilt}deg) translateZ(0)`,
+          },
+        ],
+        {
+          duration: 420,
+          delay: 0,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          fill: 'backwards',
+        },
+      );
+    }
+
     slots.forEach((slot, index) => {
       const lead = slot.lead;
       const countInfo = countdownParts(lead);
@@ -3796,7 +3919,7 @@ export function createMonitorFrontend() {
           ],
           {
             duration: 420,
-            delay: index * 45,
+            delay: (index + 1) * 45,
             easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
             fill: 'backwards',
           },
@@ -5407,6 +5530,9 @@ export function createMonitorFrontend() {
       dockEl = doc.createElement('div');
       dockEl.className = 'sm-dock';
 
+      launcherSlotEl = doc.createElement('div');
+      launcherSlotEl.className = 'sm-launcher-slot';
+
       launcherEl = doc.createElement('button');
       launcherEl.type = 'button';
       launcherEl.className = 'sm-console-launcher';
@@ -5422,12 +5548,13 @@ export function createMonitorFrontend() {
       launcherBadgeEl.className = 'sm-launcher-badge';
       launcherBadgeEl.textContent = '0';
       launcherEl.append(launcherDotEl, launcherLabel, launcherBadgeEl);
+      launcherSlotEl.append(launcherEl);
 
       stripEl = doc.createElement('aside');
       stripEl.className = 'sm-strip';
       stripEl.setAttribute('aria-label', '到期监控台前调度列表');
 
-      dockEl.append(launcherEl, stripEl);
+      dockEl.append(launcherSlotEl, stripEl);
 
       stageWrapEl = doc.createElement('div');
       stageWrapEl.className = 'sm-stage-wrap';
@@ -5495,13 +5622,31 @@ export function createMonitorFrontend() {
       grabber.addEventListener('focus', () => {
         if (grabber.matches?.(':focus-visible')) showPeek();
       });
+      launcherSlotEl.addEventListener('pointerenter', event => {
+        if (event?.pointerType === 'touch') return;
+        if (isNarrowViewport() || peekVisible) showPeek();
+      });
+      launcherSlotEl.addEventListener('pointerleave', event => {
+        if (event?.pointerType === 'touch') return;
+        if (isNarrowViewport() || peekVisible) schedulePeekHide();
+      });
+      launcherSlotEl.addEventListener('focusin', () => {
+        if (!peekPinned && (isNarrowViewport() || peekVisible)) showPeek();
+      });
+      launcherSlotEl.addEventListener('focusout', e => {
+        if (!dockEl.contains(e.relatedTarget) && !sensorEl.contains(e.relatedTarget)) {
+          schedulePeekHide();
+        }
+      });
       stripEl.addEventListener('pointerenter', onPointerEnter);
       stripEl.addEventListener('pointerleave', onPointerLeave);
       stripEl.addEventListener('focusin', () => {
         if (!peekPinned) showPeek();
       });
       stripEl.addEventListener('focusout', e => {
-        if (!stripEl.contains(e.relatedTarget)) schedulePeekHide();
+        if (!dockEl.contains(e.relatedTarget) && !sensorEl.contains(e.relatedTarget)) {
+          schedulePeekHide();
+        }
       });
 
       const onDocPointerDown = event => {
@@ -5511,6 +5656,7 @@ export function createMonitorFrontend() {
           path.includes(stageCardEl) ||
           path.includes(stripEl) ||
           path.includes(sensorEl) ||
+          path.includes(launcherSlotEl) ||
           path.includes(launcherEl) ||
           path.includes(consoleDialogEl)
         ) {
@@ -5616,6 +5762,7 @@ export function createMonitorFrontend() {
       grabberEl = null;
       grabberDotEl = null;
       dockEl = null;
+      launcherSlotEl = null;
       launcherEl = null;
       launcherDotEl = null;
       launcherBadgeEl = null;
