@@ -33,7 +33,7 @@
       "id": "ext-proxy",
       "dir": "plugins/proxy",
       "name": "全局代理",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "在插件设置中配置 HTTP / HTTPS / SOCKS5 代理，为全项目及所有后端插件提供统一的网络代理、域名分流、本机直连与连通性测试。",
       "tags": ["代理", "网络", "HTTP", "SOCKS5", "分流"]
     }

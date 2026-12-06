@@ -149,7 +149,7 @@ export const settingsSchema = {
 export const manifest = {
   id: 'ext-proxy',
   name: '全局代理',
-  version: '1.0.0',
+  version: '1.0.1',
   identifiers: [],
   description: '在插件设置中配置 HTTP / HTTPS / SOCKS5 代理，为全项目出站请求提供统一网络代理与分流能力。',
   settings: settingsSchema,

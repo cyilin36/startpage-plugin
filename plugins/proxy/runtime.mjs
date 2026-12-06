@@ -120,7 +120,7 @@ export function createGlobalProxyController(dependencies = {}) {
     layers: { fetch: false, httpAgent: false, httpsAgent: false, env: false },
   };
   let installedAgents = [];
-  let installedTunnelDispatcher = null;
+  let installedTunnelDispatchers = [];
 
   function captureOriginals() {
     if (originals) return;
@@ -148,7 +148,7 @@ export function createGlobalProxyController(dependencies = {}) {
     }
     if (typeof globalObj.fetch === 'function') {
       try {
-        await globalObj.fetch('http://127.0.0.1:1/', { signal: AbortSignal.abort() });
+        await globalObj.fetch('http://127.0.0.1/', { signal: AbortSignal.abort() });
       } catch {
         // Triggering lazy globalDispatcher init intentionally with an aborted signal.
       }
@@ -164,9 +164,9 @@ export function createGlobalProxyController(dependencies = {}) {
       }
     }
     installedAgents = [];
-    if (installedTunnelDispatcher) {
-      const dispatcher = installedTunnelDispatcher;
-      installedTunnelDispatcher = null;
+    const dispatchers = installedTunnelDispatchers.slice();
+    installedTunnelDispatchers = [];
+    for (const dispatcher of dispatchers) {
       if (typeof dispatcher.destroy === 'function') {
         void Promise.resolve(dispatcher.destroy()).catch(() => {});
       } else if (typeof dispatcher.close === 'function') {
@@ -192,18 +192,9 @@ export function createGlobalProxyController(dependencies = {}) {
     return true;
   }
 
-  function installUndiciProxy(config) {
-    const activeSymbol = globalObj[UNDICI_GLOBAL_DISPATCHER_V2]
-      ? UNDICI_GLOBAL_DISPATCHER_V2
-      : globalObj[UNDICI_GLOBAL_DISPATCHER_V1]
-        ? UNDICI_GLOBAL_DISPATCHER_V1
-        : null;
-    if (!activeSymbol || !originals) return false;
-
-    const baseDispatcher =
-      activeSymbol === UNDICI_GLOBAL_DISPATCHER_V2 ? originals.v2 : originals.v1;
+  function createUndiciProxyWrapper(baseDispatcher, config) {
     if (!baseDispatcher || typeof baseDispatcher.dispatch !== 'function') {
-      return false;
+      return null;
     }
 
     const AgentCtor = baseDispatcher.constructor;
@@ -232,7 +223,7 @@ export function createGlobalProxyController(dependencies = {}) {
               .catch(err => cb(err));
           },
         });
-        installedTunnelDispatcher = tunnelDispatcher;
+        installedTunnelDispatchers.push(tunnelDispatcher);
       } catch {
         tunnelDispatcher = null;
       }
@@ -269,8 +260,63 @@ export function createGlobalProxyController(dependencies = {}) {
       return baseDispatcher.dispatch(opts, handler);
     };
 
-    globalObj[activeSymbol] = wrapper;
-    return true;
+    return wrapper;
+  }
+
+  function installUndiciProxy(config) {
+    if (!originals) return false;
+
+    const hasValidV2 = Boolean(
+      originals.hasV2 && originals.v2 && typeof originals.v2.dispatch === 'function',
+    );
+    const hasValidV1 = Boolean(
+      originals.hasV1 && originals.v1 && typeof originals.v1.dispatch === 'function',
+    );
+    if (!hasValidV2 && !hasValidV1) {
+      return false;
+    }
+
+    if (hasValidV2 && hasValidV1 && originals.v1 === originals.v2) {
+      const wrapper = createUndiciProxyWrapper(originals.v2, config);
+      if (!wrapper) return false;
+      globalObj[UNDICI_GLOBAL_DISPATCHER_V2] = wrapper;
+      globalObj[UNDICI_GLOBAL_DISPATCHER_V1] = wrapper;
+      return true;
+    }
+
+    let installed = false;
+    let wrapperV2 = null;
+    if (hasValidV2) {
+      wrapperV2 = createUndiciProxyWrapper(originals.v2, config);
+      if (wrapperV2) {
+        globalObj[UNDICI_GLOBAL_DISPATCHER_V2] = wrapperV2;
+        installed = true;
+      }
+    }
+
+    if (hasValidV1) {
+      let wrapperV1 = null;
+      if (
+        wrapperV2 &&
+        typeof originals.v1.constructor === 'function' &&
+        originals.v1.constructor.name === 'Dispatcher1Wrapper'
+      ) {
+        try {
+          wrapperV1 = new originals.v1.constructor(wrapperV2);
+        } catch {
+          wrapperV1 = null;
+        }
+      }
+      if (!wrapperV1) {
+        wrapperV1 = createUndiciProxyWrapper(originals.v1, config);
+      }
+      if (wrapperV1) {
+        globalObj[UNDICI_GLOBAL_DISPATCHER_V1] = wrapperV1;
+        installed = true;
+      }
+    }
+
+    return installed;
   }
 
   function installNodeHttpAgents(config) {
@@ -391,10 +437,10 @@ export function createGlobalProxyController(dependencies = {}) {
     destroyInstalledHandles();
     if (originals) {
       if (originals.hasV2) globalObj[UNDICI_GLOBAL_DISPATCHER_V2] = originals.v2;
-      else delete globalObj[UNDICI_GLOBAL_DISPATCHER_V2];
+      else if (Object.hasOwn(globalObj, UNDICI_GLOBAL_DISPATCHER_V2)) delete globalObj[UNDICI_GLOBAL_DISPATCHER_V2];
 
       if (originals.hasV1) globalObj[UNDICI_GLOBAL_DISPATCHER_V1] = originals.v1;
-      else delete globalObj[UNDICI_GLOBAL_DISPATCHER_V1];
+      else if (Object.hasOwn(globalObj, UNDICI_GLOBAL_DISPATCHER_V1)) delete globalObj[UNDICI_GLOBAL_DISPATCHER_V1];
 
       httpMod.globalAgent = originals.httpAgent;
       httpsMod.globalAgent = originals.httpsAgent;
