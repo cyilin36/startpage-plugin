@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
 import {
+  NOTIFY_PRESET_LABELS,
   advanceExpireDate,
   collectDueAlerts,
   evaluateMonitorState,
@@ -13,6 +14,7 @@ import {
 import { manifest, readLegacyItems, readMonitorConfig } from './settings.mjs';
 
 export const NOTIFY_CHANNEL = 'startpage.ext-notify.send';
+export const NOTIFY_STATUS_CHANNEL = 'startpage.ext-notify.status';
 export { manifest };
 
 function isObject(value) {
@@ -65,10 +67,70 @@ export async function readPayload(req, { allowEmpty = true } = {}) {
   });
 }
 
+function normalizeChannelStatusPayload(rawStatus, availableFallback) {
+  const available =
+    typeof rawStatus?.available === 'boolean' ? rawStatus.available : Boolean(availableFallback);
+  const raw = isObject(rawStatus) ? rawStatus : null;
+  const defaultProfile = typeof raw?.defaultProfile === 'string' ? raw.defaultProfile.trim() : '';
+  const rawProfiles = Array.isArray(raw?.profiles) ? raw.profiles : [];
+  const profiles = [];
+  const seen = new Set();
+  for (const entry of rawProfiles) {
+    if (!isObject(entry) || typeof entry.id !== 'string') continue;
+    const id = entry.id.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const preset = typeof entry.preset === 'string' ? entry.preset.trim() : '';
+    const label = typeof entry.label === 'string' && entry.label.trim() ? entry.label.trim() : id;
+    profiles.push({
+      id,
+      label,
+      preset,
+      presetLabel: NOTIFY_PRESET_LABELS[preset] || preset || '自定义渠道',
+      isExtDefault: Boolean(defaultProfile && id === defaultProfile),
+      available: entry.available !== false,
+    });
+  }
+  const readable = typeof raw?.readable === 'boolean' ? raw.readable : Boolean(raw && raw.ok === true);
+  return {
+    available,
+    readable,
+    configured: profiles.length > 0,
+    defaultProfile,
+    profiles,
+  };
+}
+
 function createChannelNotifier(timeoutMs) {
   return {
     isAvailable() {
       return channel(NOTIFY_CHANNEL).hasSubscribers;
+    },
+    getStatus() {
+      const available = channel(NOTIFY_CHANNEL).hasSubscribers;
+      const statusCh = channel(NOTIFY_STATUS_CHANNEL);
+      if (!available || !statusCh.hasSubscribers) {
+        return {
+          available,
+          readable: false,
+          configured: false,
+          defaultProfile: '',
+          profiles: [],
+        };
+      }
+      let captured = null;
+      try {
+        statusCh.publish({
+          respond(payload) {
+            if (isObject(payload)) {
+              captured = payload;
+            }
+          },
+        });
+      } catch {
+        captured = null;
+      }
+      return normalizeChannelStatusPayload(captured, available);
     },
     async send(request, signal) {
       const ch = channel(NOTIFY_CHANNEL);
@@ -135,6 +197,8 @@ function normalizeStorage(rawDoc) {
   return {
     itemsInitialized: raw.itemsInitialized === true,
     items,
+    defaultNotifyProfile: typeof raw.defaultNotifyProfile === 'string' ? raw.defaultNotifyProfile.trim() : '',
+    defaultNotifyProfileInitialized: raw.defaultNotifyProfileInitialized === true,
     notified: isObject(raw.notified) ? { ...raw.notified } : {},
     lastDigestDate: typeof raw.lastDigestDate === 'string' ? raw.lastDigestDate : '',
     lastCheckAt: typeof raw.lastCheckAt === 'string' ? raw.lastCheckAt : null,
@@ -154,6 +218,28 @@ export function createMonitorBackend(dependencies = {}) {
   const defaultNotifier = createChannelNotifier(notifyTimeoutMs);
   const sendNotification = dependencies.sendNotification ?? defaultNotifier.send;
   const isNotifyAvailable = dependencies.isNotifyAvailable ?? defaultNotifier.isAvailable;
+  const getNotifyStatus = dependencies.getNotifyStatus;
+
+  function readNotifyChannelInfo() {
+    if (typeof getNotifyStatus === 'function') {
+      try {
+        return normalizeChannelStatusPayload(getNotifyStatus(), isNotifyAvailable());
+      } catch {
+        return normalizeChannelStatusPayload(null, isNotifyAvailable());
+      }
+    }
+    if (typeof dependencies.isNotifyAvailable === 'function') {
+      const available = Boolean(isNotifyAvailable());
+      if (!available) {
+        return normalizeChannelStatusPayload(null, false);
+      }
+      const live = defaultNotifier.getStatus();
+      return live.readable
+        ? { ...live, available: true }
+        : normalizeChannelStatusPayload(null, true);
+    }
+    return defaultNotifier.getStatus();
+  }
 
   let cleanup;
   let updateHandler;
@@ -206,16 +292,35 @@ export function createMonitorBackend(dependencies = {}) {
             }
           }
 
+          let shouldPersistMigration = false;
           if (!storage.itemsInitialized && migrateLegacy) {
             const legacy = readLegacyItems(getSavedConfig());
             if (legacy.length > 0) {
               storage.items = legacy.map((it, idx) => normalizeStoredItem(it, `item-${idx + 1}`));
               storage.itemsInitialized = true;
-              await writeStorage(storage);
+              shouldPersistMigration = true;
             }
+          }
+          if (!storage.defaultNotifyProfileInitialized && migrateLegacy) {
+            const legacyProfile = readMonitorConfig(getSavedConfig()).notify.profile;
+            if (legacyProfile) {
+              storage.defaultNotifyProfile = legacyProfile;
+              storage.defaultNotifyProfileInitialized = true;
+              shouldPersistMigration = true;
+            }
+          }
+          if (shouldPersistMigration) {
+            await writeStorage(storage);
           }
 
           return storage;
+        }
+
+        function resolveDefaultProfile(config, storage) {
+          if (storage.defaultNotifyProfileInitialized) {
+            return storage.defaultNotifyProfile;
+          }
+          return storage.defaultNotifyProfile || config.notify.profile || '';
         }
 
         function enqueue(task) {
@@ -225,18 +330,25 @@ export function createMonitorBackend(dependencies = {}) {
         }
 
         function buildSummaryPayload(config, evaluated, storage) {
+          const channelInfo = readNotifyChannelInfo();
+          const defaultProfile = resolveDefaultProfile(config, storage);
           return {
             ok: true,
             ...evaluated,
             display: config.display,
             notify: {
               enabled: config.notify.enabled,
-              profile: config.notify.profile,
+              defaultProfile,
+              profile: defaultProfile,
               defaultRemindDays: config.notify.defaultRemindDays,
               checkIntervalMinutes: config.notify.checkIntervalMinutes,
               digestMode: config.notify.digestMode,
               digestHour: config.notify.digestHour,
-              extNotifyAvailable: Boolean(isNotifyAvailable()),
+              extNotifyAvailable: channelInfo.available,
+              extNotifyChannelsReadable: channelInfo.readable,
+              extNotifyConfigured: channelInfo.configured,
+              extNotifyDefaultProfile: channelInfo.defaultProfile,
+              channels: channelInfo.profiles,
               lastCheckAt: storage.lastCheckAt,
               lastNotifyAt: storage.lastNotifyAt,
               lastNotifyResult: storage.lastNotifyResult,
@@ -279,51 +391,104 @@ export function createMonitorBackend(dependencies = {}) {
           }
 
           if (forceAlerts && config.notify.enabled) {
+            const channelInfo = readNotifyChannelInfo();
+            const effectiveDefault = resolveDefaultProfile(config, storage);
+            const extDefault = channelInfo.defaultProfile || '';
+
             if (due.alerts.length > 0) {
-              const notification = formatAlertNotification(due.alerts, evaluated.today.key);
-              const res = await sendNotification(
-                {
-                  profile: config.notify.profile,
-                  title: notification.title,
-                  message: notification.message,
-                },
-                lifecycle.signal,
-              );
-              if (!active) {
-                return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
+              const groups = new Map();
+              for (const alert of due.alerts) {
+                const explicit = Array.isArray(alert.item.notifyProfiles)
+                  ? alert.item.notifyProfiles.map(p => (typeof p === 'string' ? p.trim() : '')).filter(Boolean)
+                  : [];
+                const rawTargets = explicit.length > 0 ? explicit : [effectiveDefault || extDefault || ''];
+                const itemTargets = new Set();
+                for (const rawTarget of rawTargets) {
+                  const normalizedTarget = rawTarget || extDefault || '';
+                  if (itemTargets.has(normalizedTarget)) continue;
+                  itemTargets.add(normalizedTarget);
+                  if (!groups.has(normalizedTarget)) {
+                    groups.set(normalizedTarget, []);
+                  }
+                  groups.get(normalizedTarget).push(alert);
+                }
               }
-              if (res?.ok) {
-                alertsSent = due.alerts.length;
+
+              const failedItemIds = new Set();
+              const succeededChannels = new Set();
+              let anySuccess = false;
+
+              for (const [targetProfile, groupAlerts] of groups.entries()) {
+                const notification = formatAlertNotification(groupAlerts, evaluated.today.key);
+                const res = await sendNotification(
+                  {
+                    ...(targetProfile ? { profile: targetProfile } : {}),
+                    title: notification.title,
+                    message: notification.message,
+                  },
+                  lifecycle.signal,
+                );
+                if (!active) {
+                  return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
+                }
+                if (res?.ok) {
+                  anySuccess = true;
+                  const resolved = res.profile || targetProfile || effectiveDefault || extDefault || '';
+                  if (resolved) succeededChannels.add(resolved);
+                } else {
+                  const detail = res?.error || '告警通知发送失败。';
+                  lastErrorCode = lastErrorCode || res?.code || 'delivery-failed';
+                  notifyErrors.push(targetProfile ? `渠道「${targetProfile}」：${detail}` : detail);
+                  for (const { item } of groupAlerts) {
+                    failedItemIds.add(item.id);
+                  }
+                }
+              }
+
+              alertsSent = anySuccess
+                ? due.alerts.filter(({ item }) => !failedItemIds.has(item.id)).length
+                : 0;
+              const profilesList = [...succeededChannels];
+              if (anySuccess) {
                 const sentAt = new Date(now()).toISOString();
                 nextStorage.lastNotifyAt = sentAt;
                 nextStorage.lastNotifyResult = {
-                  ok: true,
+                  ok: notifyErrors.length === 0,
                   kind: 'alert',
                   count: alertsSent,
-                  profile: res.profile || config.notify.profile || undefined,
+                  profile: profilesList[profilesList.length - 1] || undefined,
+                  ...(profilesList.length > 0 ? { profiles: profilesList } : {}),
+                  ...(notifyErrors.length > 0 ? { error: notifyErrors.join('；') } : {}),
                   at: sentAt,
                 };
-                if (shouldPersist) {
-                  nextStorage.notified = due.nextNotified;
-                }
-              } else {
-                const detail = res?.error || '告警通知发送失败。';
-                lastErrorCode = res?.code || 'delivery-failed';
-                notifyErrors.push(detail);
+              } else if (notifyErrors.length > 0) {
                 nextStorage.lastNotifyResult = {
                   ok: false,
                   kind: 'alert',
-                  error: detail,
+                  error: notifyErrors.join('；'),
                   at: new Date(now()).toISOString(),
                 };
+              }
+
+              if (shouldPersist && (anySuccess || due.changed)) {
+                const persistedNotified = { ...due.nextNotified };
+                for (const failedId of failedItemIds) {
+                  if (Object.hasOwn(storage.notified, failedId)) {
+                    persistedNotified[failedId] = storage.notified[failedId];
+                  } else {
+                    delete persistedNotified[failedId];
+                  }
+                }
+                nextStorage.notified = persistedNotified;
               }
             }
 
             if (!isDraft && shouldSendDigest(config.notify, evaluated.today, nextStorage)) {
               const digest = formatSummaryNotification(evaluated);
+              const digestTarget = effectiveDefault || extDefault || '';
               const res = await sendNotification(
                 {
-                  profile: config.notify.profile,
+                  ...(digestTarget ? { profile: digestTarget } : {}),
                   title: digest.title,
                   message: digest.message,
                 },
@@ -340,13 +505,13 @@ export function createMonitorBackend(dependencies = {}) {
                 nextStorage.lastNotifyResult = {
                   ok: true,
                   kind: 'digest',
-                  profile: res.profile || config.notify.profile || undefined,
+                  profile: res.profile || digestTarget || undefined,
                   at: sentAt,
                 };
               } else {
                 const detail = res?.error || '汇总简报发送失败。';
                 lastErrorCode = lastErrorCode || res?.code || 'delivery-failed';
-                notifyErrors.push(detail);
+                notifyErrors.push(digestTarget ? `汇总渠道「${digestTarget}」：${detail}` : detail);
                 nextStorage.lastNotifyResult = {
                   ok: false,
                   kind: 'digest',
@@ -418,9 +583,11 @@ export function createMonitorBackend(dependencies = {}) {
           const storage = await readStorage();
           const evaluated = evaluateMonitorState(config, now(), storage.items);
           const summary = formatSummaryNotification(evaluated);
+          const requestedProfile = typeof payload?.profile === 'string' ? payload.profile.trim() : '';
+          const targetProfile = requestedProfile || resolveDefaultProfile(config, storage) || '';
           const res = await sendNotification(
             {
-              profile: config.notify.profile,
+              ...(targetProfile ? { profile: targetProfile } : {}),
               title: summary.title,
               message: summary.message,
             },
@@ -672,6 +839,36 @@ export function createMonitorBackend(dependencies = {}) {
           };
         }
 
+        async function handleSetDefaultNotifyProfile(payload) {
+          if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
+          if (!isObject(payload) || (payload.profile !== undefined && payload.profile !== null && typeof payload.profile !== 'string')) {
+            return { status: 400, body: { ok: false, error: '通知渠道参数无效。' } };
+          }
+          const profile = typeof payload.profile === 'string' ? payload.profile.trim() : '';
+          if (profile.length > 120) {
+            return { status: 400, body: { ok: false, error: '通知渠道名称不能超过 120 个字符。' } };
+          }
+          const storage = await readStorage();
+          storage.defaultNotifyProfile = profile;
+          storage.defaultNotifyProfileInitialized = true;
+          try {
+            await writeStorageOrThrow(storage);
+          } catch (error) {
+            return storageErrorResponse(error);
+          }
+          const config = readMonitorConfig(getSavedConfig());
+          const evaluated = evaluateMonitorState(config, now(), storage.items);
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              defaultProfile: profile,
+              message: profile ? `已将默认通知渠道设为「${profile}」` : '已设为跟随通知插件默认渠道',
+              summary: buildSummaryPayload(config, evaluated, storage),
+            },
+          };
+        }
+
         function scheduleTimer() {
           if (timer) {
             clearInterval(timer);
@@ -706,6 +903,37 @@ export function createMonitorBackend(dependencies = {}) {
             const storage = await enqueue(() => readStorage());
             const evaluated = evaluateMonitorState(config, now(), storage.items);
             reply(res, 200, buildSummaryPayload(config, evaluated, storage));
+          }),
+        );
+
+        unregister.push(
+          ctx.route('GET', 'notify/channels', async (_req, res) => {
+            if (!active) {
+              reply(res, 503, { ok: false, error: '监控插件已停止。' });
+              return;
+            }
+            const config = readMonitorConfig(getSavedConfig());
+            const storage = await enqueue(() => readStorage());
+            const channelInfo = readNotifyChannelInfo();
+            reply(res, 200, {
+              ok: true,
+              ...channelInfo,
+              defaultProfile: resolveDefaultProfile(config, storage),
+            });
+          }),
+        );
+
+        unregister.push(
+          ctx.route('POST', 'notify/default-profile', async (req, res) => {
+            let payload;
+            try {
+              payload = await readPayload(req, { allowEmpty: false });
+            } catch {
+              reply(res, 400, { ok: false, error: '请求参数无效。' });
+              return;
+            }
+            const outcome = await enqueue(() => handleSetDefaultNotifyProfile(payload));
+            reply(res, outcome.status, outcome.body);
           }),
         );
 

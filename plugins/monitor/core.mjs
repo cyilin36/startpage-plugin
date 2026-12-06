@@ -1,5 +1,19 @@
 export const DEFAULT_REMIND_DAYS = Object.freeze([30, 7, 3, 1, 0]);
 
+export const NOTIFY_PRESET_LABELS = Object.freeze({
+  resend: '邮件 · Resend',
+  brevo: '邮件 · Brevo',
+  postmark: '邮件 · Postmark',
+  feishu: '飞书机器人',
+  dingtalk: '钉钉机器人',
+  wecom: '企业微信机器人',
+  slack: 'Slack',
+  discord: 'Discord',
+  'generic-json': '通用 Webhook · JSON',
+  'generic-text': '通用 Webhook · 文本',
+  'push-lite': 'AstrBot Push Lite',
+});
+
 export const CYCLES = Object.freeze({
   none: { label: '一次性', months: 0 },
   monthly: { label: '月付', months: 1 },
@@ -200,6 +214,60 @@ function normalizeRemindDaysInput(raw) {
   };
 }
 
+const MAX_NOTIFY_PROFILES = 20;
+const MAX_NOTIFY_PROFILE_LEN = 120;
+
+export function normalizeNotifyProfiles(raw) {
+  let source = raw;
+  if (isObject(raw)) {
+    source = raw.notifyProfiles !== undefined && raw.notifyProfiles !== null ? raw.notifyProfiles : raw.notifyProfile;
+  }
+  const list = Array.isArray(source) ? source : typeof source === 'string' ? [source] : [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of list) {
+    if (typeof entry !== 'string') continue;
+    const name = entry.trim();
+    if (!name || name.length > MAX_NOTIFY_PROFILE_LEN || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+    if (out.length >= MAX_NOTIFY_PROFILES) break;
+  }
+  return out;
+}
+
+function validateNotifyProfilesInput(raw) {
+  const hasArrayField = raw.notifyProfiles !== undefined && raw.notifyProfiles !== null;
+  const source = hasArrayField ? raw.notifyProfiles : raw.notifyProfile;
+  if (source === undefined || source === null || source === '') {
+    return { ok: true, value: [] };
+  }
+  if (!Array.isArray(source) && typeof source !== 'string') {
+    return { ok: false, error: '通知渠道参数格式无效。' };
+  }
+  const entries = Array.isArray(source) ? source : [source];
+  const seen = new Set();
+  const out = [];
+  for (const entry of entries) {
+    if (typeof entry !== 'string') {
+      return { ok: false, error: '通知渠道名称必须为文本。' };
+    }
+    const name = entry.trim();
+    if (!name) continue;
+    if (name.length > MAX_NOTIFY_PROFILE_LEN) {
+      return { ok: false, error: `单个通知渠道名称不能超过 ${MAX_NOTIFY_PROFILE_LEN} 个字符。` };
+    }
+    if (!seen.has(name)) {
+      seen.add(name);
+      out.push(name);
+      if (out.length > MAX_NOTIFY_PROFILES) {
+        return { ok: false, error: `单个监控项最多选择 ${MAX_NOTIFY_PROFILES} 个通知渠道。` };
+      }
+    }
+  }
+  return { ok: true, value: out };
+}
+
 export function normalizeMonitorItem(raw, { existingId, generateId } = {}) {
   if (!isObject(raw)) {
     return { ok: false, error: '监控项参数格式无效。' };
@@ -231,6 +299,11 @@ export function normalizeMonitorItem(raw, { existingId, generateId } = {}) {
     return remindResult;
   }
 
+  const notifyProfilesResult = validateNotifyProfilesInput(raw);
+  if (!notifyProfilesResult.ok) {
+    return notifyProfilesResult;
+  }
+
   const rawUrl = typeof raw.renewUrl === 'string' ? raw.renewUrl.trim() : '';
   let renewUrl = '';
   if (rawUrl) {
@@ -258,6 +331,7 @@ export function normalizeMonitorItem(raw, { existingId, generateId } = {}) {
       cycle,
       price,
       remindDays: remindResult.value,
+      notifyProfiles: notifyProfilesResult.value,
       renewUrl,
       note,
       enabled: raw.enabled !== false,
@@ -289,6 +363,7 @@ export function normalizeStoredItem(raw, fallbackId = '') {
   const renewUrl = typeof item.renewUrl === 'string' ? item.renewUrl.trim() : '';
   const note = typeof item.note === 'string' ? item.note.trim() : '';
   const enabled = item.enabled !== false;
+  const notifyProfiles = normalizeNotifyProfiles(item);
 
   const out = {
     id,
@@ -297,6 +372,7 @@ export function normalizeStoredItem(raw, fallbackId = '') {
     cycle,
     price,
     remindDays,
+    notifyProfiles,
     renewUrl,
     note,
     enabled,
@@ -325,6 +401,8 @@ export function evaluateItem(rawItem, today, defaultRemindDays = DEFAULT_REMIND_
         : '';
   const usesDefaultRemindDays = remindDaysRaw === '';
   const remindDays = parseRemindDays(remindDaysRaw || item.remindDays, defaultRemindDays);
+  const notifyProfiles = normalizeNotifyProfiles(item);
+  const usesDefaultNotifyProfile = notifyProfiles.length === 0;
 
   const parsed = parseCalendarDate(expireDate);
   const validDate = parsed !== null;
@@ -399,6 +477,8 @@ export function evaluateItem(rawItem, today, defaultRemindDays = DEFAULT_REMIND_
     remindDays,
     remindDaysRaw,
     usesDefaultRemindDays,
+    notifyProfiles,
+    usesDefaultNotifyProfile,
     daysLeft,
     status,
     urgencyRank,

@@ -1,5 +1,19 @@
 const DEFAULT_REMIND_DAYS = [30, 7, 3, 1, 0];
 
+const NOTIFY_PRESET_LABELS = {
+  resend: '邮件 · Resend',
+  brevo: '邮件 · Brevo',
+  postmark: '邮件 · Postmark',
+  feishu: '飞书机器人',
+  dingtalk: '钉钉机器人',
+  wecom: '企业微信机器人',
+  slack: 'Slack',
+  discord: 'Discord',
+  'generic-json': '通用 Webhook · JSON',
+  'generic-text': '通用 Webhook · 文本',
+  'push-lite': 'AstrBot Push Lite',
+};
+
 const CYCLES = {
   none: { label: '一次性', months: 0 },
   monthly: { label: '月付', months: 1 },
@@ -11,7 +25,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.1.1',
+  version: '1.2.0',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -85,34 +99,29 @@ export const manifest = {
       },
       {
         id: 'notify',
-        title: '巡检与通知联动',
-        description: '通过通知插件（ext-notify）推送到期告警与周期汇总。同一到期日的相同提醒档位只会推送一次。',
+        title: '到期提醒与通知',
+        description: '联动「通知」插件自动推送到期提醒与汇总简报。请先在「通知」插件中配置好发送渠道，再到首页「监控台」弹窗中为默认或单个监控项选择接收渠道。',
         fields: [
           {
             key: 'notify.enabled',
             type: 'boolean',
-            label: '启用后台到期通知',
+            label: '开启到期提醒通知',
+            description: '关闭后仅在首页台前调度和监控台中查看，不在后台自动发消息。',
             default: true,
-          },
-          {
-            key: 'notify.profile',
-            type: 'text',
-            label: '通知目标名称',
-            placeholder: '留空使用 ext-notify 默认目标',
-            visibleWhen: { key: 'notify.enabled', equals: true },
           },
           {
             key: 'notify.defaultRemindDays',
             type: 'text',
-            label: '全局默认提醒天数',
-            description: '逗号分隔的剩余天数阈值，0 表示到期当天。',
+            label: '默认提前提醒天数',
+            description: '填写逗号分隔的天数（如 30,7,3,1,0，其中 0 代表到期当天）。单个监控项可在监控台中单独覆盖。',
             default: '30,7,3,1,0',
             visibleWhen: { key: 'notify.enabled', equals: true },
           },
           {
             key: 'notify.checkIntervalMinutes',
             type: 'number',
-            label: '后台巡检间隔（分钟）',
+            label: '自动检查频率（分钟）',
+            description: '后台每隔多少分钟检查一次到期状态并触发到期提醒。',
             min: 5,
             max: 1440,
             step: 5,
@@ -122,19 +131,21 @@ export const manifest = {
           {
             key: 'notify.digestMode',
             type: 'select',
-            label: '定时汇总简报',
+            label: '定期汇总简报',
+            description: '除了临期单独提醒外，定期发送一份包含全部启用项目状态的汇总消息。',
             default: 'off',
             options: [
               { value: 'off', label: '关闭' },
-              { value: 'daily', label: '每日汇总' },
-              { value: 'weekly', label: '每周一汇总' },
+              { value: 'daily', label: '每天发送一次' },
+              { value: 'weekly', label: '每周一发送一次' },
             ],
             visibleWhen: { key: 'notify.enabled', equals: true },
           },
           {
             key: 'notify.digestHour',
             type: 'number',
-            label: '汇总推送时段（小时，0–23）',
+            label: '汇总发送时间（0–23 点）',
+            description: '达到设定小时后的首次检查时发送当期汇总简报。',
             min: 0,
             max: 23,
             step: 1,
@@ -147,22 +158,22 @@ export const manifest = {
           {
             key: 'notify.checkNow',
             type: 'action',
-            label: '立即巡检',
-            buttonLabel: '立即检查并推送告警',
-            busyLabel: '巡检中…',
+            label: '立即检查',
+            buttonLabel: '立即检查并推送提醒',
+            busyLabel: '检查中…',
             actionId: 'check-now',
             backendRoute: 'check',
-            description: '支持直接使用当前表单参数检查；草稿模式不会写入去重记录。',
+            description: '立刻按当前页面参数检查一次到期状态，并向对应渠道发送尚未提醒过的项目（未保存草稿不会写入去重记录）。',
           },
           {
             key: 'notify.sendSummary',
             type: 'action',
-            label: '推送汇总',
-            buttonLabel: '发送当前汇总到通知渠道',
+            label: '测试发送汇总',
+            buttonLabel: '立即发送一条汇总消息',
             busyLabel: '发送中…',
             actionId: 'send-summary',
             backendRoute: 'test-summary',
-            description: '立即把监控台中的监控状态汇总发送到通知渠道，可用于验证联动。',
+            description: '将监控台中已启用项目的当前状态汇总立即发送到默认通知渠道，可用于测试联动是否正常。',
           },
         ],
       },
@@ -282,6 +293,28 @@ function safeHttpUrl(raw) {
   }
 }
 
+const MAX_NOTIFY_PROFILES = 20;
+const MAX_NOTIFY_PROFILE_LEN = 120;
+
+function normalizeNotifyProfiles(raw) {
+  let source = raw;
+  if (isObject(raw)) {
+    source = raw.notifyProfiles !== undefined && raw.notifyProfiles !== null ? raw.notifyProfiles : raw.notifyProfile;
+  }
+  const list = Array.isArray(source) ? source : typeof source === 'string' ? [source] : [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of list) {
+    if (typeof entry !== 'string') continue;
+    const name = entry.trim();
+    if (!name || name.length > MAX_NOTIFY_PROFILE_LEN || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+    if (out.length >= MAX_NOTIFY_PROFILES) break;
+  }
+  return out;
+}
+
 function validateItemDraft(raw) {
   if (!isObject(raw)) return { ok: false, error: '监控项参数格式无效。' };
   const name = typeof raw.name === 'string' ? raw.name.trim() : '';
@@ -315,6 +348,33 @@ function validateItemDraft(raw) {
     }
   }
 
+  const rawNotifySource = raw.notifyProfiles !== undefined && raw.notifyProfiles !== null ? raw.notifyProfiles : raw.notifyProfile;
+  let notifyProfiles = [];
+  if (rawNotifySource !== undefined && rawNotifySource !== null && rawNotifySource !== '') {
+    if (!Array.isArray(rawNotifySource) && typeof rawNotifySource !== 'string') {
+      return { ok: false, error: '通知渠道参数格式无效。' };
+    }
+    const entries = Array.isArray(rawNotifySource) ? rawNotifySource : [rawNotifySource];
+    const seenChannels = new Set();
+    for (const entry of entries) {
+      if (typeof entry !== 'string') {
+        return { ok: false, error: '通知渠道名称必须为文本。' };
+      }
+      const chName = entry.trim();
+      if (!chName) continue;
+      if (chName.length > MAX_NOTIFY_PROFILE_LEN) {
+        return { ok: false, error: `单个通知渠道名称不能超过 ${MAX_NOTIFY_PROFILE_LEN} 个字符。` };
+      }
+      if (!seenChannels.has(chName)) {
+        seenChannels.add(chName);
+        notifyProfiles.push(chName);
+        if (notifyProfiles.length > MAX_NOTIFY_PROFILES) {
+          return { ok: false, error: `单个监控项最多选择 ${MAX_NOTIFY_PROFILES} 个通知渠道。` };
+        }
+      }
+    }
+  }
+
   const rawUrl = typeof raw.renewUrl === 'string' ? raw.renewUrl.trim() : '';
   let renewUrl = '';
   if (rawUrl) {
@@ -334,6 +394,7 @@ function validateItemDraft(raw) {
       cycle: Object.hasOwn(CYCLES, raw.cycle) ? raw.cycle : 'none',
       price,
       remindDays,
+      notifyProfiles,
       renewUrl,
       note,
       enabled: raw.enabled !== false,
@@ -401,6 +462,8 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
           : '';
     const usesDefaultRemindDays = remindDaysRaw === '';
     const remindDays = parseRemindDays(remindDaysRaw || item.remindDays, defaultRemind);
+    const notifyProfiles = normalizeNotifyProfiles(item);
+    const usesDefaultNotifyProfile = notifyProfiles.length === 0;
     const parsed = parseCalendarDate(expireDate);
     const validDate = parsed !== null;
     const daysLeft = parsed ? diffCalendarDays(today, parsed) : null;
@@ -462,6 +525,8 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
       remindDays,
       remindDaysRaw,
       usesDefaultRemindDays,
+      notifyProfiles,
+      usesDefaultNotifyProfile,
       daysLeft,
       status,
       urgencyRank,
@@ -1269,6 +1334,9 @@ const STAGE_CSS = `
   flex-direction: column;
   gap: 2px;
 }
+.sm-meta-cell.is-full {
+  grid-column: 1 / -1;
+}
 .sm-meta-label {
   font-size: 11px;
   color: var(--sm-muted);
@@ -1278,6 +1346,9 @@ const STAGE_CSS = `
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   word-break: break-word;
+}
+.sm-meta-val[data-warn="true"] {
+  color: var(--sm-warning);
 }
 
 .sm-note {
@@ -1507,6 +1578,63 @@ const STAGE_CSS = `
   flex-direction: column;
   gap: 10px;
 }
+.sm-notify-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--sm-border);
+  background: var(--sm-pill-bg);
+}
+.sm-notify-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--sm-fg);
+  min-width: 0;
+}
+.sm-notify-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--sm-muted);
+}
+.sm-notify-dot[data-state="ready"] {
+  background: var(--sm-ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sm-ok) 22%, transparent);
+}
+.sm-notify-dot[data-state="warn"] {
+  background: var(--sm-warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sm-warning) 22%, transparent);
+}
+.sm-notify-dot[data-state="off"] {
+  background: var(--sm-muted);
+}
+.sm-notify-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.sm-notify-select-label {
+  font-size: 12px;
+  color: var(--sm-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sm-notify-select {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 9px;
+  max-width: 240px;
+}
 .sm-filter-pills {
   display: flex;
   align-items: center;
@@ -1625,6 +1753,10 @@ const STAGE_CSS = `
   font-size: 12px;
   color: var(--sm-muted);
 }
+.sm-console-item-meta .is-warn {
+  color: var(--sm-warning);
+  font-weight: 600;
+}
 .sm-console-item-note {
   font-size: 12px;
   color: var(--sm-muted);
@@ -1717,6 +1849,69 @@ const STAGE_CSS = `
   border-color: var(--sm-accent);
 }
 
+.sm-channel-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sm-channel-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.sm-channel-pill {
+  appearance: none;
+  border: 1px solid var(--sm-border);
+  background: var(--sm-pill-bg);
+  color: var(--sm-fg);
+  border-radius: 10px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+.sm-channel-pill:hover {
+  border-color: var(--sm-border-hover);
+  background: var(--sm-pill-bg-hover);
+}
+.sm-channel-pill.is-selected {
+  border-color: var(--sm-accent);
+  background: color-mix(in srgb, var(--sm-accent) 18%, transparent);
+  color: var(--sm-fg);
+}
+.sm-channel-pill.is-warn:not(.is-selected) {
+  border-color: color-mix(in srgb, var(--sm-warning) 38%, transparent);
+}
+.sm-channel-pill.is-missing {
+  border-color: color-mix(in srgb, var(--sm-warning) 60%, transparent);
+  background: color-mix(in srgb, var(--sm-warning) 15%, transparent);
+  color: var(--sm-warning);
+}
+.sm-channel-pill-sub {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--sm-muted);
+}
+.sm-channel-empty-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px dashed var(--sm-border);
+  background: var(--sm-input-bg);
+  font-size: 12px;
+  color: var(--sm-muted);
+}
+
 .sm-switch-row {
   display: inline-flex;
   align-items: center;
@@ -1807,6 +2002,16 @@ const STAGE_CSS = `
   .sm-form-grid {
     grid-template-columns: 1fr;
   }
+  .sm-notify-bar {
+    align-items: stretch;
+  }
+  .sm-notify-controls {
+    margin-left: 0;
+  }
+  .sm-notify-select {
+    max-width: none;
+    flex: 1;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1822,6 +2027,7 @@ const STAGE_CSS = `
   .sm-progress-fill,
   .sm-thumb-bar > i,
   .sm-overview-row,
+  .sm-channel-pill,
   .sm-btn {
     transition: none !important;
     animation: none !important;
@@ -1880,6 +2086,8 @@ export function createMonitorFrontend() {
   let consoleError = '';
   let consoleBusy = false;
   let consoleCheckBusy = false;
+  let consoleDefaultProfileBusy = false;
+  let consoleSummaryBusy = false;
   let confirmDeleteId = null;
   let confirmDeleteTimer = null;
 
@@ -1971,6 +2179,62 @@ export function createMonitorFrontend() {
     return getMonitorConfig().notify.defaultRemindDays;
   }
 
+  function getNotifyState() {
+    const cfgNotify = getMonitorConfig().notify;
+    const srv = backendSummary?.notify;
+    const enabled = srv ? srv.enabled !== false : cfgNotify.enabled;
+    const defaultProfile =
+      typeof srv?.defaultProfile === 'string'
+        ? srv.defaultProfile
+        : typeof srv?.profile === 'string'
+          ? srv.profile
+          : cfgNotify.profile || '';
+    const extNotifyDefaultProfile =
+      typeof srv?.extNotifyDefaultProfile === 'string' ? srv.extNotifyDefaultProfile : '';
+    const channels = Array.isArray(srv?.channels) ? srv.channels : [];
+    const extNotifyAvailable = Boolean(srv?.extNotifyAvailable);
+    const extNotifyChannelsReadable = Boolean(srv?.extNotifyChannelsReadable);
+    const extNotifyConfigured = Boolean(srv?.extNotifyConfigured) || channels.length > 0;
+    return {
+      hasSummary: Boolean(srv),
+      enabled,
+      defaultProfile,
+      extNotifyDefaultProfile,
+      channels,
+      extNotifyAvailable,
+      extNotifyChannelsReadable,
+      extNotifyConfigured,
+      lastCheckAt: srv?.lastCheckAt || null,
+    };
+  }
+
+  function describeItemChannels(item, notifyState) {
+    const knownIds = new Set(notifyState.channels.map(ch => ch.id));
+    const canValidate = notifyState.extNotifyChannelsReadable || notifyState.channels.length > 0;
+    const effectiveDefault = notifyState.defaultProfile || notifyState.extNotifyDefaultProfile || '';
+    const selected = Array.isArray(item?.notifyProfiles) ? item.notifyProfiles : [];
+
+    if (selected.length === 0) {
+      const missing = Boolean(canValidate && effectiveDefault && !knownIds.has(effectiveDefault));
+      const text = effectiveDefault
+        ? missing
+          ? `默认（${effectiveDefault} · 未找到）`
+          : `默认（${effectiveDefault}）`
+        : '默认渠道';
+      return { text, missing };
+    }
+
+    let missing = false;
+    const labels = selected.map(name => {
+      if (canValidate && !knownIds.has(name)) {
+        missing = true;
+        return `${name}（未找到）`;
+      }
+      return name;
+    });
+    return { text: labels.join('、'), missing };
+  }
+
   function getEvaluated() {
     if (backendSummary && Array.isArray(backendSummary.items)) {
       return backendSummary;
@@ -1988,6 +2252,7 @@ export function createMonitorFrontend() {
         cycle: item.cycle || 'monthly',
         price: item.price || '',
         remindDays: typeof item.remindDaysRaw === 'string' ? item.remindDaysRaw : '',
+        notifyProfiles: Array.isArray(item.notifyProfiles) ? [...item.notifyProfiles] : [],
         renewUrl: item.renewUrl || '',
         note: item.note || '',
         enabled: item.enabled !== false,
@@ -2000,6 +2265,7 @@ export function createMonitorFrontend() {
       cycle: 'monthly',
       price: '',
       remindDays: '',
+      notifyProfiles: [],
       renewUrl: '',
       note: '',
       enabled: true,
@@ -2654,6 +2920,71 @@ export function createMonitorFrontend() {
     }
   }
 
+  async function saveDefaultNotifyProfile(profile) {
+    if (consoleDefaultProfileBusy) return;
+    if (!currentCtx?.backend?.request) {
+      currentCtx?.toast?.('当前环境未连接监控后端服务', 'error');
+      return;
+    }
+    consoleDefaultProfileBusy = true;
+    renderConsole({ preserveEditor: true });
+    try {
+      const response = await currentCtx.backend.request('notify/default-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ profile: typeof profile === 'string' ? profile : '' }),
+        ...(abortController ? { signal: abortController.signal } : {}),
+      });
+      if (!active) return;
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok) {
+        currentCtx.toast?.(data?.error || `保存默认渠道失败（HTTP ${response.status}）`, 'error');
+        return;
+      }
+      if (data.summary) applySummaryResponse(data.summary);
+      currentCtx.toast?.(data.message || '默认通知渠道已更新', 'success');
+      render();
+    } catch (error) {
+      if (active) {
+        currentCtx.toast?.(error instanceof Error ? error.message : '保存默认通知渠道失败', 'error');
+      }
+    } finally {
+      consoleDefaultProfileBusy = false;
+      if (active && consoleOpen) renderConsole({ preserveEditor: true });
+    }
+  }
+
+  async function triggerSendSummary() {
+    if (consoleSummaryBusy) return;
+    if (!currentCtx?.backend?.request) {
+      currentCtx?.toast?.('当前环境未连接监控后端服务', 'error');
+      return;
+    }
+    consoleSummaryBusy = true;
+    renderConsole({ preserveEditor: true });
+    try {
+      const response = await currentCtx.backend.request('test-summary', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({}),
+        ...(abortController ? { signal: abortController.signal } : {}),
+      });
+      if (!active) return;
+      const data = await response.json().catch(() => null);
+      const tone = data?.tone || (data?.ok ? 'success' : 'error');
+      const message = data?.message || data?.error || (response.ok ? '汇总已发送' : `汇总发送失败（HTTP ${response.status}）`);
+      currentCtx.toast?.(message, tone);
+      void fetchSummary({ silent: true });
+    } catch (error) {
+      if (active) {
+        currentCtx.toast?.(error instanceof Error ? error.message : '发送汇总失败', 'error');
+      }
+    } finally {
+      consoleSummaryBusy = false;
+      if (active && consoleOpen) renderConsole({ preserveEditor: true });
+    }
+  }
+
   function renderLauncher(evaluated) {
     if (!launcherEl) return;
     const { counts } = evaluated;
@@ -3121,22 +3452,26 @@ export function createMonitorFrontend() {
     stageCardEl.append(hero);
 
     // Metadata Grid
+    const notifyState = getNotifyState();
+    const chDesc = describeItemChannels(activeItem, notifyState);
     const grid = doc.createElement('div');
     grid.className = 'sm-meta-grid';
     const cells = [
-      ['到期日期', activeItem.expireDate || '未设置'],
-      ['续费周期', activeItem.cycleLabel],
-      ['费用', activeItem.price || '未填写'],
-      ['提醒阈值', `${activeItem.remindDays.join(', ')} 天`],
+      ['到期日期', activeItem.expireDate || '未设置', false, false],
+      ['续费周期', activeItem.cycleLabel, false, false],
+      ['费用', activeItem.price || '未填写', false, false],
+      ['提醒阈值', `${activeItem.remindDays.join(', ')} 天`, false, false],
+      ['通知渠道', chDesc.text, true, chDesc.missing],
     ];
-    for (const [k, v] of cells) {
+    for (const [k, v, full, warn] of cells) {
       const cell = doc.createElement('div');
-      cell.className = 'sm-meta-cell';
+      cell.className = `sm-meta-cell${full ? ' is-full' : ''}`;
       const label = doc.createElement('span');
       label.className = 'sm-meta-label';
       label.textContent = k;
       const val = doc.createElement('span');
       val.className = 'sm-meta-val';
+      if (warn) val.dataset.warn = 'true';
       val.textContent = v;
       cell.append(label, val);
       grid.append(cell);
@@ -3181,12 +3516,15 @@ export function createMonitorFrontend() {
 
     const metaInfo = doc.createElement('span');
     metaInfo.className = 'sm-foot-meta';
-    if (backendSummary?.notify) {
-      metaInfo.textContent = backendSummary.notify.enabled
-        ? backendSummary.notify.extNotifyAvailable
-          ? '通知联动就绪'
-          : '未检测到 ext-notify'
-        : '后台通知已关闭';
+    if (notifyState.hasSummary) {
+      if (!notifyState.enabled) {
+        metaInfo.textContent = '后台提醒已关闭';
+      } else if (!notifyState.extNotifyAvailable) {
+        metaInfo.textContent = '未连接通知插件';
+      } else {
+        const effectiveDefault = notifyState.defaultProfile || notifyState.extNotifyDefaultProfile || '';
+        metaInfo.textContent = effectiveDefault ? `通知就绪 · 默认：${effectiveDefault}` : '通知就绪';
+      }
     }
 
     foot.append(btnGroup, metaInfo);
@@ -3274,22 +3612,28 @@ export function createMonitorFrontend() {
     const doc = consoleFootEl.ownerDocument;
     consoleFootEl.replaceChildren();
 
+    const notifyState = getNotifyState();
     const left = doc.createElement('span');
-    if (backendSummary?.notify) {
-      const n = backendSummary.notify;
-      const linkStatus = n.enabled
-        ? n.extNotifyAvailable
-          ? '通知联动就绪'
-          : '未检测到 ext-notify'
-        : '后台通知已关闭';
-      const checkTime = formatDateTimeShort(n.lastCheckAt);
-      left.textContent = checkTime ? `${linkStatus} · 最近巡检 ${checkTime}` : linkStatus;
+    let linkStatus;
+    if (notifyState.hasSummary) {
+      if (!notifyState.enabled) {
+        linkStatus = '后台提醒已关闭';
+      } else if (!notifyState.extNotifyAvailable) {
+        linkStatus = '未连接通知插件';
+      } else if (notifyState.extNotifyChannelsReadable && !notifyState.extNotifyConfigured) {
+        linkStatus = '通知插件未配渠道';
+      } else {
+        const effectiveDefault = notifyState.defaultProfile || notifyState.extNotifyDefaultProfile || '';
+        linkStatus = effectiveDefault ? `通知已连接 · 默认：${effectiveDefault}` : '通知已连接';
+      }
+      const checkTime = formatDateTimeShort(notifyState.lastCheckAt);
+      left.textContent = checkTime ? `${linkStatus} · 最近检查 ${checkTime}` : linkStatus;
     } else {
-      left.textContent = getMonitorConfig().notify.enabled ? '后台通知已启用' : '后台通知已关闭';
+      left.textContent = notifyState.enabled ? '后台提醒已开启' : '后台提醒已关闭';
     }
 
     const right = doc.createElement('span');
-    right.textContent = `全局默认提醒：${getDefaultRemindDays().join(', ')} 天`;
+    right.textContent = `默认提前提醒：${getDefaultRemindDays().join(', ')} 天`;
     consoleFootEl.append(left, right);
   }
 
@@ -3302,12 +3646,120 @@ export function createMonitorFrontend() {
     return true;
   }
 
+  function buildConsoleNotifyBar(doc) {
+    const notifyState = getNotifyState();
+    const bar = doc.createElement('div');
+    bar.className = 'sm-notify-bar';
+    bar.dataset.role = 'notify-bar';
+
+    const statusWrap = doc.createElement('div');
+    statusWrap.className = 'sm-notify-status';
+    const dot = doc.createElement('span');
+    dot.className = 'sm-notify-dot';
+
+    let state = 'off';
+    let statusText = '正在读取通知渠道…';
+    if (notifyState.hasSummary) {
+      if (!notifyState.enabled) {
+        state = 'off';
+        statusText = '后台提醒已关闭';
+      } else if (!notifyState.extNotifyAvailable) {
+        state = 'warn';
+        statusText = '未检测到「通知」插件（需安装并开启后端发送）';
+      } else if (!notifyState.extNotifyChannelsReadable) {
+        state = 'warn';
+        statusText = '「通知」插件版本较旧，无法读取渠道列表（请升级至 2.2.0+）';
+      } else if (!notifyState.extNotifyConfigured || notifyState.channels.length === 0) {
+        state = 'warn';
+        statusText = '通知插件尚未配置渠道';
+      } else {
+        state = 'ready';
+        statusText = `通知已连接 · ${notifyState.channels.length} 个渠道`;
+      }
+    }
+    dot.dataset.state = state;
+    statusWrap.append(dot, doc.createTextNode(statusText));
+
+    const controls = doc.createElement('div');
+    controls.className = 'sm-notify-controls';
+
+    if (notifyState.channels.length > 0) {
+      const selLabel = doc.createElement('span');
+      selLabel.className = 'sm-notify-select-label';
+      selLabel.textContent = '默认渠道';
+
+      const select = doc.createElement('select');
+      select.className = 'sm-select sm-notify-select';
+      select.name = 'defaultNotifyProfile';
+      select.setAttribute('aria-label', '默认通知渠道');
+      select.disabled = consoleDefaultProfileBusy;
+
+      const followOpt = doc.createElement('option');
+      followOpt.value = '';
+      followOpt.textContent = notifyState.extNotifyDefaultProfile
+        ? `跟随通知插件默认（${notifyState.extNotifyDefaultProfile}）`
+        : '跟随通知插件默认（未指定，建议选择）';
+      select.append(followOpt);
+
+      let foundSelected = notifyState.defaultProfile === '';
+      for (const ch of notifyState.channels) {
+        const opt = doc.createElement('option');
+        opt.value = ch.id;
+        opt.textContent =
+          ch.available === false
+            ? `${ch.id}（${ch.presetLabel} · 扩展未启用）`
+            : `${ch.id}（${ch.presetLabel}）`;
+        if (ch.id === notifyState.defaultProfile) foundSelected = true;
+        select.append(opt);
+      }
+
+      if (notifyState.defaultProfile && !foundSelected) {
+        const missingOpt = doc.createElement('option');
+        missingOpt.value = notifyState.defaultProfile;
+        missingOpt.textContent = `${notifyState.defaultProfile}（未在通知插件中找到）`;
+        select.append(missingOpt);
+      }
+
+      select.value = notifyState.defaultProfile;
+      select.addEventListener('change', () => {
+        void saveDefaultNotifyProfile(select.value);
+      });
+      controls.append(selLabel, select);
+    }
+
+    if (notifyState.extNotifyAvailable && notifyState.extNotifyConfigured) {
+      const summaryBtn = doc.createElement('button');
+      summaryBtn.type = 'button';
+      summaryBtn.className = 'sm-btn sm-btn-sm';
+      summaryBtn.textContent = consoleSummaryBusy ? '发送中…' : '发汇总测试';
+      summaryBtn.disabled = consoleSummaryBusy;
+      summaryBtn.addEventListener('click', () => {
+        void triggerSendSummary();
+      });
+      controls.append(summaryBtn);
+    }
+
+    const notifySettingsBtn = doc.createElement('button');
+    notifySettingsBtn.type = 'button';
+    notifySettingsBtn.className = 'sm-btn sm-btn-sm';
+    notifySettingsBtn.textContent = '通知插件设置';
+    notifySettingsBtn.addEventListener('click', () => {
+      currentCtx?.openSettings?.('plugin-settings', { pluginId: 'ext-notify' });
+    });
+    controls.append(notifySettingsBtn);
+
+    bar.append(statusWrap, controls);
+    return bar;
+  }
+
   function renderConsoleListView(evaluated) {
     const doc = consoleBodyEl.ownerDocument;
     consoleBodyEl.replaceChildren();
     consoleBodyEl.dataset.view = 'list';
 
     const { items, counts } = evaluated;
+    const notifyBar = buildConsoleNotifyBar(doc);
+
     const toolbar = doc.createElement('div');
     toolbar.className = 'sm-console-toolbar';
 
@@ -3353,7 +3805,7 @@ export function createMonitorFrontend() {
     listWrap.className = 'sm-console-list';
     listWrap.dataset.role = 'console-list';
 
-    consoleBodyEl.append(toolbar, listWrap);
+    consoleBodyEl.append(notifyBar, toolbar, listWrap);
     populateConsoleList(listWrap, items);
   }
 
@@ -3368,11 +3820,13 @@ export function createMonitorFrontend() {
     const doc = listWrap.ownerDocument;
     listWrap.replaceChildren();
 
+    const notifyState = getNotifyState();
     const query = consoleSearch.trim().toLowerCase();
     const filtered = allItems.filter(item => {
       if (!matchesStatusFilter(item, consoleFilterStatus)) return false;
       if (query) {
-        const hay = `${item.name}\n${item.price}\n${item.note}\n${item.cycleLabel}`.toLowerCase();
+        const chQuery = Array.isArray(item.notifyProfiles) ? item.notifyProfiles.join(' ') : '';
+        const hay = `${item.name}\n${item.price}\n${item.note}\n${item.cycleLabel}\n${chQuery}`.toLowerCase();
         if (!hay.includes(query)) return false;
       }
       return true;
@@ -3447,15 +3901,18 @@ export function createMonitorFrontend() {
 
       const meta = doc.createElement('div');
       meta.className = 'sm-console-item-meta';
-      const metaParts = [
-        `到期：${item.expireDate || '未设置'}`,
-        `周期：${item.cycleLabel}`,
-        item.price ? `费用：${item.price}` : null,
-        item.usesDefaultRemindDays ? '提醒：默认' : `提醒：${item.remindDays.join(', ')} 天`,
+      const chDesc = describeItemChannels(item, notifyState);
+      const metaEntries = [
+        { text: `到期：${item.expireDate || '未设置'}`, warn: false },
+        { text: `周期：${item.cycleLabel}`, warn: false },
+        item.price ? { text: `费用：${item.price}`, warn: false } : null,
+        { text: item.usesDefaultRemindDays ? '提醒：默认' : `提醒：${item.remindDays.join(', ')} 天`, warn: false },
+        { text: `渠道：${chDesc.text}`, warn: chDesc.missing },
       ].filter(Boolean);
-      for (const text of metaParts) {
+      for (const entry of metaEntries) {
         const span = doc.createElement('span');
-        span.textContent = text;
+        if (entry.warn) span.className = 'is-warn';
+        span.textContent = entry.text;
         meta.append(span);
       }
 
@@ -3532,6 +3989,130 @@ export function createMonitorFrontend() {
 
       card.append(actions);
       listWrap.append(card);
+    }
+  }
+
+  function populateEditorChannelPicker(pickerEl, draft) {
+    if (!pickerEl) return;
+    const doc = pickerEl.ownerDocument;
+    pickerEl.replaceChildren();
+
+    if (!Array.isArray(draft.notifyProfiles)) {
+      draft.notifyProfiles = [];
+    }
+
+    const notifyState = getNotifyState();
+    const selected = draft.notifyProfiles;
+    const selectedSet = new Set(selected);
+    const knownIds = new Set(notifyState.channels.map(ch => ch.id));
+    const canValidateKnown = notifyState.extNotifyChannelsReadable || notifyState.channels.length > 0;
+
+    const pills = doc.createElement('div');
+    pills.className = 'sm-channel-pills';
+
+    const effectiveDefault = notifyState.defaultProfile || notifyState.extNotifyDefaultProfile || '';
+    const defaultBtn = doc.createElement('button');
+    defaultBtn.type = 'button';
+    defaultBtn.className = `sm-channel-pill${selected.length === 0 ? ' is-selected' : ''}`;
+    defaultBtn.setAttribute('aria-pressed', String(selected.length === 0));
+    defaultBtn.dataset.channelOption = '__default__';
+    defaultBtn.textContent = effectiveDefault ? `跟随默认（${effectiveDefault}）` : '跟随默认';
+    defaultBtn.addEventListener('click', () => {
+      draft.notifyProfiles = [];
+      populateEditorChannelPicker(pickerEl, draft);
+    });
+    pills.append(defaultBtn);
+
+    for (const ch of notifyState.channels) {
+      const isSelected = selectedSet.has(ch.id);
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = `sm-channel-pill${isSelected ? ' is-selected' : ''}${ch.available === false ? ' is-warn' : ''}`;
+      btn.setAttribute('aria-pressed', String(isSelected));
+      btn.dataset.channelOption = ch.id;
+
+      const nameSpan = doc.createElement('span');
+      nameSpan.textContent = ch.id;
+      const subSpan = doc.createElement('span');
+      subSpan.className = 'sm-channel-pill-sub';
+      subSpan.textContent = ch.available === false ? `${ch.presetLabel} · 扩展未启用` : ch.presetLabel;
+
+      btn.append(nameSpan, subSpan);
+      btn.addEventListener('click', () => {
+        const current = Array.isArray(draft.notifyProfiles) ? draft.notifyProfiles : [];
+        if (current.includes(ch.id)) {
+          draft.notifyProfiles = current.filter(id => id !== ch.id);
+        } else {
+          draft.notifyProfiles = [...current, ch.id];
+        }
+        populateEditorChannelPicker(pickerEl, draft);
+      });
+      pills.append(btn);
+    }
+
+    for (const savedId of selected) {
+      if (knownIds.has(savedId)) continue;
+      const missingBtn = doc.createElement('button');
+      missingBtn.type = 'button';
+      missingBtn.className = `sm-channel-pill is-selected${canValidateKnown ? ' is-missing' : ''}`;
+      missingBtn.setAttribute('aria-pressed', 'true');
+      missingBtn.dataset.channelOption = savedId;
+      missingBtn.textContent = canValidateKnown ? `${savedId}（未找到） ×` : `${savedId}（已选） ×`;
+      missingBtn.addEventListener('click', () => {
+        draft.notifyProfiles = (draft.notifyProfiles || []).filter(id => id !== savedId);
+        populateEditorChannelPicker(pickerEl, draft);
+      });
+      pills.append(missingBtn);
+    }
+
+    pickerEl.append(pills);
+
+    if (!notifyState.hasSummary || !notifyState.extNotifyAvailable || !notifyState.extNotifyChannelsReadable || notifyState.channels.length === 0) {
+      const note = doc.createElement('div');
+      note.className = 'sm-channel-empty-note';
+
+      const textSpan = doc.createElement('span');
+      if (!notifyState.hasSummary) {
+        textSpan.textContent = '正在读取通知插件已配置的渠道列表…';
+      } else if (!notifyState.extNotifyAvailable) {
+        textSpan.textContent = '尚未检测到「通知」插件或未开启后端发送，暂时无法读取可选渠道。';
+      } else if (!notifyState.extNotifyChannelsReadable) {
+        textSpan.textContent = '当前「通知」插件版本无法读取渠道列表（请升级至 2.2.0+），目前会使用默认渠道。';
+      } else {
+        textSpan.textContent = '「通知」插件中还没有任何已配置的发送渠道，请先添加目标渠道。';
+      }
+
+      const btnGroup = doc.createElement('div');
+      btnGroup.className = 'sm-btn-group';
+
+      const reloadBtn = doc.createElement('button');
+      reloadBtn.type = 'button';
+      reloadBtn.className = 'sm-btn sm-btn-sm';
+      reloadBtn.textContent = refreshing ? '读取中…' : '重新读取';
+      reloadBtn.disabled = refreshing;
+      reloadBtn.addEventListener('click', () => {
+        void fetchSummary({ silent: false });
+      });
+
+      const goNotifyBtn = doc.createElement('button');
+      goNotifyBtn.type = 'button';
+      goNotifyBtn.className = 'sm-btn sm-btn-sm';
+      goNotifyBtn.textContent = '前往通知插件配置';
+      goNotifyBtn.addEventListener('click', () => {
+        currentCtx?.openSettings?.('plugin-settings', { pluginId: 'ext-notify' });
+      });
+
+      btnGroup.append(reloadBtn, goNotifyBtn);
+      note.append(textSpan, btnGroup);
+      pickerEl.append(note);
+    }
+  }
+
+  function syncEditorChannelPicker() {
+    if (!consoleOpen || consoleView !== 'editor' || !consoleBodyEl || !consoleDraft) return;
+    const pickerEl = consoleBodyEl.querySelector?.('[data-role="editor-channel-picker"]');
+    if (pickerEl) {
+      populateEditorChannelPicker(pickerEl, consoleDraft);
     }
   }
 
@@ -3693,6 +4274,19 @@ export function createMonitorFrontend() {
     remindField.attachHint();
     grid.append(remindField.wrap);
 
+    // Notify Channels Picker (full width)
+    const channelField = makeField('通知渠道', {
+      full: true,
+      hint: '可为该监控项单独指定 1 个或多个发送渠道；选择「跟随默认」则使用监控台顶部设置的默认渠道。',
+    });
+    const channelPicker = doc.createElement('div');
+    channelPicker.className = 'sm-channel-picker';
+    channelPicker.dataset.role = 'editor-channel-picker';
+    populateEditorChannelPicker(channelPicker, draft);
+    channelField.wrap.append(channelPicker);
+    channelField.attachHint();
+    grid.append(channelField.wrap);
+
     // Renew URL
     const urlField = makeField('续费链接', { full: true });
     const urlInput = doc.createElement('input');
@@ -3815,6 +4409,7 @@ export function createMonitorFrontend() {
 
     if (consoleView === 'editor') {
       if (preserveEditor && consoleBodyEl?.dataset?.view === 'editor') {
+        syncEditorChannelPicker();
         return;
       }
       renderConsoleEditorView();
@@ -4104,6 +4699,8 @@ export function createMonitorFrontend() {
       consoleError = '';
       consoleBusy = false;
       consoleCheckBusy = false;
+      consoleDefaultProfileBusy = false;
+      consoleSummaryBusy = false;
       currentCtx = null;
     },
   };
