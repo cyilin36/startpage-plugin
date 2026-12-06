@@ -28,6 +28,14 @@
       "description": "监控 VPS、机场/节点订阅（自动同步到期时间与流量余量）、域名等服务到期状态，通过独立监控台弹窗配置监控项，并以 macOS 台前调度风格在首页展示、联动通知插件告警。",
       "tags": ["监控", "到期提醒", "机场订阅", "流量监控", "台前调度"],
       "prerequisites": [{ "id": "ext-notify", "name": "通知" }]
+    },
+    {
+      "id": "ext-proxy",
+      "dir": "plugins/proxy",
+      "name": "全局代理",
+      "version": "1.0.0",
+      "description": "在插件设置中配置 HTTP / HTTPS / SOCKS5 代理，为全项目及所有后端插件提供统一的网络代理、域名分流、本机直连与连通性测试。",
+      "tags": ["代理", "网络", "HTTP", "SOCKS5", "分流"]
     }
   ]
 }
