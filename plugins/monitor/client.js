@@ -1,4 +1,11 @@
 const DEFAULT_REMIND_DAYS = [30, 7, 3, 1, 0];
+const DEFAULT_TRAFFIC_REMIND_PERCENTS = [80, 90, 95];
+const DEFAULT_SUBSCRIPTION_USER_AGENT = 'clash-verge/v2.0.0';
+const SUBSCRIPTION_UA_PRESETS = [
+  { label: 'Clash Verge', value: 'clash-verge/v2.0.0' },
+  { label: 'Mihomo', value: 'clash-meta/v1.18.0' },
+  { label: 'Shadowrocket', value: 'Shadowrocket/2276' },
+];
 
 const NOTIFY_PRESET_LABELS = {
   resend: '邮件 · Resend',
@@ -25,13 +32,13 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.2.0',
+  version: '1.3.0',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
   workArea: { anchor: 'fullscreen' },
   dynamicWorkArea: true,
-  description: '监控 VPS、订阅、域名等服务到期日期，提供独立监控台配置与 macOS 台前调度风格首页卡片并联动通知插件告警。',
+  description: '监控 VPS、机场/节点订阅（自动同步到期时间与流量余量）、域名等服务到期状态，提供独立监控台配置与 macOS 台前调度风格首页卡片并联动通知插件告警。',
   settings: {
     version: 1,
     sections: [
@@ -98,9 +105,58 @@ export const manifest = {
         ],
       },
       {
+        id: 'subscription',
+        title: '节点订阅同步',
+        description: '配置机场 / 节点订阅链接的后台自动同步间隔、流量预警阈值及可选代理；订阅链接本身仅保存在服务端私有存储中。',
+        fields: [
+          {
+            key: 'subscription.syncIntervalHours',
+            type: 'number',
+            label: '订阅自动同步间隔（小时）',
+            description: '建议 6–12 小时，避免过于频繁请求订阅接口触发风控或限流。',
+            min: 1,
+            max: 168,
+            step: 1,
+            default: 6,
+          },
+          {
+            key: 'subscription.defaultTrafficRemindPercents',
+            type: 'text',
+            label: '默认流量预警阈值（%）',
+            description: '填写逗号分隔的已用流量百分比（如 80,90,95），达到后推送告警。单个订阅可在监控台中单独覆盖。',
+            default: '80,90,95',
+          },
+          {
+            key: 'subscription.defaultUserAgent',
+            type: 'text',
+            label: '默认请求 User-Agent',
+            description: '部分机场会根据客户端 User-Agent 返回 subscription-userinfo 响应头；单条订阅可单独覆盖。',
+            default: DEFAULT_SUBSCRIPTION_USER_AGENT,
+          },
+          {
+            key: 'subscription.proxyUrl',
+            type: 'text',
+            label: '订阅请求代理（可选）',
+            description: '若服务端无法直连部分订阅域名，可填写本地 HTTP/HTTPS 代理地址（敏感信息仅服务端使用）。',
+            placeholder: '例如 http://127.0.0.1:7890',
+            secret: true,
+          },
+          {
+            key: 'subscription.syncNow',
+            type: 'action',
+            label: '立即同步订阅',
+            buttonLabel: '立即同步全部订阅',
+            busyLabel: '同步中…',
+            actionId: 'sync-subscriptions',
+            backendRoute: 'subscriptions/sync',
+            description: '立刻拉取所有已启用的节点订阅最新到期时间与流量余量（使用当前页面参数，未保存代理/UA草稿也可直接测试）。',
+          },
+        ],
+      },
+      {
         id: 'notify',
         title: '到期提醒与通知',
-        description: '联动「通知」插件自动推送到期提醒与汇总简报。请先在「通知」插件中配置好发送渠道，再到首页「监控台」弹窗中为默认或单个监控项选择接收渠道。',
+        description: '联动「通知」插件自动推送到期提醒、流量预警与汇总简报。请先在「通知」插件中配置好发送渠道，再到首页「监控台」弹窗中为默认或单个监控项选择接收渠道。',
         fields: [
           {
             key: 'notify.enabled',
@@ -281,6 +337,41 @@ function parseRemindDays(raw, fallback = DEFAULT_REMIND_DAYS) {
   return parsed.length > 0 ? [...new Set(parsed)].sort((a, b) => b - a) : copy;
 }
 
+function parseTrafficThresholds(raw, fallback = DEFAULT_TRAFFIC_REMIND_PERCENTS) {
+  const copy = [...fallback];
+  if (raw === undefined || raw === null) return copy;
+  if (Array.isArray(raw)) {
+    const parsed = raw
+      .map(n => (typeof n === 'number' ? Math.trunc(n) : Number.parseInt(String(n), 10)))
+      .filter(n => Number.isFinite(n) && n >= 1 && n <= 100);
+    return parsed.length > 0 ? [...new Set(parsed)].sort((a, b) => a - b) : copy;
+  }
+  if (typeof raw !== 'string') return copy;
+  const trimmed = raw.trim();
+  if (!trimmed) return copy;
+  const parsed = [];
+  for (const token of trimmed.split(/[\s,，、;；%]+/).filter(Boolean)) {
+    if (!/^\d+$/.test(token)) continue;
+    const val = Number.parseInt(token, 10);
+    if (Number.isFinite(val) && val >= 1 && val <= 100) parsed.push(val);
+  }
+  return parsed.length > 0 ? [...new Set(parsed)].sort((a, b) => a - b) : copy;
+}
+
+function formatBytes(bytes) {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '未知';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const units = ['KB', 'MB', 'GB', 'TB', 'PB'];
+  let val = bytes / 1024;
+  let idx = 0;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  const decimals = val >= 100 ? 0 : val >= 10 ? 1 : 2;
+  return `${Number(val.toFixed(decimals))} ${units[idx]}`;
+}
+
 function safeHttpUrl(raw) {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
@@ -317,13 +408,57 @@ function normalizeNotifyProfiles(raw) {
 
 function validateItemDraft(raw) {
   if (!isObject(raw)) return { ok: false, error: '监控项参数格式无效。' };
+  const kind = raw.kind === 'subscription' ? 'subscription' : 'manual';
   const name = typeof raw.name === 'string' ? raw.name.trim() : '';
   if (!name) return { ok: false, error: '请输入监控项名称。' };
   if (name.length > 120) return { ok: false, error: '监控项名称不能超过 120 个字符。' };
 
-  const expireDate = typeof raw.expireDate === 'string' ? raw.expireDate.trim() : '';
-  const parsedDate = parseCalendarDate(expireDate);
-  if (!parsedDate) return { ok: false, error: '到期日期格式无效，请使用有效的 YYYY-MM-DD 日期。' };
+  const rawExpire = typeof raw.expireDate === 'string' ? raw.expireDate.trim() : '';
+  let expireDate = '';
+  if (rawExpire) {
+    const parsedDate = parseCalendarDate(rawExpire);
+    if (!parsedDate) return { ok: false, error: '到期日期格式无效，请使用有效的 YYYY-MM-DD 日期。' };
+    expireDate = parsedDate.key;
+  } else if (kind === 'manual') {
+    return { ok: false, error: '到期日期格式无效，请使用有效的 YYYY-MM-DD 日期。' };
+  }
+
+  let subscriptionUrl = '';
+  let subscriptionUserAgent = '';
+  let trafficRemindPercents = '';
+  if (kind === 'subscription') {
+    const rawSubUrl = typeof raw.subscriptionUrl === 'string' ? raw.subscriptionUrl.trim() : '';
+    if (rawSubUrl) {
+      if (rawSubUrl.length > 2048) return { ok: false, error: '订阅链接长度不能超过 2048 个字符。' };
+      subscriptionUrl = safeHttpUrl(rawSubUrl);
+      if (!subscriptionUrl) return { ok: false, error: '订阅链接仅支持 http:// 或 https:// 开头的有效地址。' };
+    } else if (!(raw.id && raw.hasSubscriptionUrl)) {
+      return { ok: false, error: '请输入有效的订阅链接（http:// 或 https:// 开头）。' };
+    }
+
+    subscriptionUserAgent = typeof raw.subscriptionUserAgent === 'string' ? raw.subscriptionUserAgent.trim() : '';
+    if (subscriptionUserAgent.length > 200) return { ok: false, error: 'User-Agent 长度不能超过 200 个字符。' };
+    if (/[\r\n]/.test(subscriptionUserAgent)) return { ok: false, error: 'User-Agent 不能包含换行符。' };
+
+    const rawTraffic = typeof raw.trafficRemindPercents === 'string' ? raw.trafficRemindPercents.trim() : '';
+    if (rawTraffic) {
+      const tokens = rawTraffic.split(/[\s,，、;；%]+/).filter(Boolean);
+      const nums = [];
+      for (const token of tokens) {
+        if (!/^\d+$/.test(token)) {
+          return { ok: false, error: '流量预警阈值格式无效，请输入逗号分隔的 1–100 整数百分比（如 80,90,95）。' };
+        }
+        const val = Number.parseInt(token, 10);
+        if (!Number.isFinite(val) || val < 1 || val > 100) {
+          return { ok: false, error: '流量预警阈值格式无效，请输入逗号分隔的 1–100 整数百分比（如 80,90,95）。' };
+        }
+        nums.push(val);
+      }
+      if (nums.length > 0) {
+        trafficRemindPercents = [...new Set(nums)].sort((a, b) => a - b).join(',');
+      }
+    }
+  }
 
   const price = typeof raw.price === 'string' ? raw.price.trim() : '';
   if (price.length > 60) return { ok: false, error: '费用说明不能超过 60 个字符。' };
@@ -385,21 +520,46 @@ function validateItemDraft(raw) {
   const note = typeof raw.note === 'string' ? raw.note.trim() : '';
   if (note.length > 1000) return { ok: false, error: '备注长度不能超过 1000 个字符。' };
 
-  return {
-    ok: true,
-    payload: {
-      ...(typeof raw.id === 'string' && raw.id.trim() ? { id: raw.id.trim() } : {}),
-      name,
-      expireDate: parsedDate.key,
-      cycle: Object.hasOwn(CYCLES, raw.cycle) ? raw.cycle : 'none',
-      price,
-      remindDays,
-      notifyProfiles,
-      renewUrl,
-      note,
-      enabled: raw.enabled !== false,
-    },
+  const payload = {
+    ...(typeof raw.id === 'string' && raw.id.trim() ? { id: raw.id.trim() } : {}),
+    kind,
+    name,
+    expireDate,
+    cycle: Object.hasOwn(CYCLES, raw.cycle) ? raw.cycle : 'none',
+    price,
+    remindDays,
+    notifyProfiles,
+    renewUrl,
+    note,
+    enabled: raw.enabled !== false,
   };
+
+  if (kind === 'subscription') {
+    if (subscriptionUrl) payload.subscriptionUrl = subscriptionUrl;
+    payload.subscriptionUserAgent = subscriptionUserAgent;
+    payload.trafficRemindPercents = trafficRemindPercents;
+    if (isObject(raw.parsedSubscription)) {
+      payload.subscription = {
+        upload: raw.parsedSubscription.upload ?? null,
+        download: raw.parsedSubscription.download ?? null,
+        used: raw.parsedSubscription.used ?? null,
+        total: raw.parsedSubscription.total ?? null,
+        remaining: raw.parsedSubscription.remaining ?? null,
+        expireTimestamp: raw.parsedSubscription.expireTimestamp ?? null,
+        neverExpires: raw.parsedSubscription.neverExpires === true,
+        profileWebPageUrl: raw.parsedSubscription.profileWebPageUrl || '',
+        profileTitle: raw.parsedSubscription.profileTitle || '',
+        updateIntervalHours: raw.parsedSubscription.updateIntervalHours ?? null,
+        source: raw.parsedSubscription.source || '',
+        lastSyncAt: new Date().toISOString(),
+        lastSyncOk: true,
+        lastSyncError: '',
+        consecutiveFailures: 0,
+      };
+    }
+  }
+
+  return { ok: true, payload };
 }
 
 function readLegacyItems(rawConfig) {
@@ -411,6 +571,7 @@ function readLegacyItems(rawConfig) {
 function readMonitorConfig(rawConfig) {
   const root = isObject(rawConfig) ? rawConfig : {};
   const rawDisplay = isObject(root.display) ? root.display : {};
+  const rawSubscription = isObject(root.subscription) ? root.subscription : {};
   const rawNotify = isObject(root.notify) ? root.notify : {};
 
   return {
@@ -423,6 +584,17 @@ function readMonitorConfig(rawConfig) {
       autoHide: rawDisplay.autoHide === true,
       defaultExpanded: rawDisplay.defaultExpanded === true,
       maxSlots: clampInt(rawDisplay.maxSlots, 2, 8, 5),
+    },
+    subscription: {
+      syncIntervalHours: clampInt(rawSubscription.syncIntervalHours, 1, 168, 6),
+      defaultTrafficRemindPercents: parseTrafficThresholds(
+        rawSubscription.defaultTrafficRemindPercents,
+        DEFAULT_TRAFFIC_REMIND_PERCENTS,
+      ),
+      defaultUserAgent:
+        typeof rawSubscription.defaultUserAgent === 'string' && rawSubscription.defaultUserAgent.trim()
+          ? rawSubscription.defaultUserAgent.trim()
+          : DEFAULT_SUBSCRIPTION_USER_AGENT,
     },
     notify: {
       enabled: rawNotify.enabled !== false,
@@ -446,6 +618,7 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
   const items = rawList.map((raw, idx) => {
     const item = isObject(raw) ? raw : {};
     const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `item-${idx + 1}`;
+    const kind = item.kind === 'subscription' ? 'subscription' : 'manual';
     const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : '未命名项目';
     const cycle = Object.hasOwn(CYCLES, item.cycle) ? item.cycle : 'none';
     const cycleInfo = CYCLES[cycle];
@@ -476,9 +649,15 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
       urgencyRank = 5;
       statusText = '已停用';
     } else if (!parsed) {
-      status = 'invalid';
-      urgencyRank = 4;
-      statusText = '日期无效';
+      if (kind === 'subscription' && !expireDate) {
+        status = 'normal';
+        urgencyRank = 3;
+        statusText = '待同步';
+      } else {
+        status = 'invalid';
+        urgencyRank = 4;
+        statusText = '日期无效';
+      }
     } else if (daysLeft < 0) {
       status = 'expired';
       urgencyRank = 0;
@@ -512,6 +691,7 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
 
     return {
       id,
+      kind,
       name,
       expireDate,
       validDate,
@@ -531,6 +711,9 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
       status,
       urgencyRank,
       statusText,
+      expiryStatus: parsed ? status : 'none',
+      expiryStatusText: parsed ? statusText : '',
+      primaryTrigger: 'expiry',
       progress,
     };
   });
@@ -555,6 +738,7 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
     normal: 0,
     invalid: 0,
     disabled: 0,
+    subscriptions: items.filter(it => it.kind === 'subscription').length,
   };
   for (const item of items) {
     if (item.enabled) counts.enabled++;
@@ -618,7 +802,41 @@ function statusBadgeText(status) {
 
 function countdownParts(item) {
   if (!item.enabled) return { num: '停用', unit: '', compact: '已停用' };
+  if (item.kind === 'subscription' && !item.validDate) {
+    if (item.traffic?.total > 0 && item.traffic?.used !== null) {
+      const rem = item.traffic.remaining ?? Math.max(0, item.traffic.total - item.traffic.used);
+      if (item.traffic.used >= item.traffic.total) {
+        return { num: '用尽', unit: '', compact: '流量用尽' };
+      }
+      if (item.primaryTrigger === 'traffic' && (item.status === 'critical' || item.status === 'warning')) {
+        const pct = `${Math.round(item.traffic.usedPercent)}%`;
+        return { num: pct, unit: '已用', compact: `已用 ${pct}` };
+      }
+      const remText = formatBytes(rem);
+      const [n, u] = remText.split(' ');
+      return { num: n || remText, unit: u ? `${u} 剩余` : '剩余', compact: `剩 ${remText}` };
+    }
+    if (item.traffic?.remaining !== null && item.traffic?.remaining !== undefined) {
+      const remText = formatBytes(item.traffic.remaining);
+      const [n, u] = remText.split(' ');
+      return { num: n || remText, unit: u ? `${u} 剩余` : '剩余', compact: `剩 ${remText}` };
+    }
+    if (item.subscription?.lastSyncOk === false) {
+      return { num: '异常', unit: '', compact: '同步失败' };
+    }
+    if (item.subscription?.neverExpires) {
+      return { num: '长期', unit: '有效', compact: '长期有效' };
+    }
+    return { num: '待同步', unit: '', compact: '待同步' };
+  }
   if (!item.validDate || item.daysLeft === null) return { num: '无效', unit: '', compact: '日期无效' };
+  if (item.primaryTrigger === 'traffic' && item.traffic?.total > 0) {
+    if (item.traffic.used >= item.traffic.total) {
+      return { num: '用尽', unit: '', compact: '流量用尽' };
+    }
+    const pct = `${Math.round(item.traffic.usedPercent)}%`;
+    return { num: pct, unit: '流量', compact: `已用 ${pct}` };
+  }
   if (item.daysLeft < 0) {
     const over = Math.abs(item.daysLeft);
     return { num: `-${over}`, unit: '天', compact: `逾期 ${over} 天` };
@@ -756,6 +974,11 @@ const STAGE_CSS = `
   display: flex;
   align-items: center;
   z-index: 2;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+  transition: opacity 0.18s ease;
 }
 .sm-root[data-dock="left"] .sm-edge-sensor { left: 0; justify-content: flex-start; }
 .sm-root[data-dock="right"] .sm-edge-sensor { right: 0; justify-content: flex-end; }
@@ -777,6 +1000,10 @@ const STAGE_CSS = `
   box-shadow: var(--sm-thumb-shadow);
   transition: width 0.25s var(--sm-spring), height 0.25s var(--sm-spring), opacity 0.25s ease;
   opacity: 0.88;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
 }
 .sm-root[data-dock="left"] .sm-grabber { border-left: none; border-radius: 0 999px 999px 0; }
 .sm-root[data-dock="right"] .sm-grabber { border-right: none; border-radius: 999px 0 0 999px; }
@@ -804,6 +1031,12 @@ const STAGE_CSS = `
   max-height: calc(100vh - 96px);
   pointer-events: none;
   z-index: 3;
+  transition: opacity 0.18s ease;
+}
+.sm-root[data-console="open"] .sm-dock,
+.sm-root[data-console="open"] .sm-edge-sensor {
+  opacity: 0;
+  pointer-events: none;
 }
 .sm-root[data-dock="left"] .sm-dock {
   left: 10px;
@@ -838,6 +1071,10 @@ const STAGE_CSS = `
   line-height: 1;
   cursor: pointer;
   outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
   transition: transform 0.24s var(--sm-spring), background 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease;
 }
 .sm-console-launcher:hover,
@@ -902,8 +1139,8 @@ const STAGE_CSS = `
 /* Thumbnail Slot */
 .sm-slot {
   position: relative;
-  width: clamp(120px, 10.5vw, 146px);
-  height: 68px;
+  width: clamp(148px, 12.5vw, 172px);
+  height: 70px;
   transform-style: preserve-3d;
   pointer-events: auto;
   transition: transform 0.44s var(--sm-spring), opacity 0.34s ease;
@@ -1024,6 +1261,10 @@ const STAGE_CSS = `
   font: inherit;
   outline: none;
   overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
   transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.22s ease;
 }
 .sm-slot:hover .sm-thumb-btn,
@@ -1080,10 +1321,10 @@ const STAGE_CSS = `
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
 .sm-thumb-name {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--sm-fg);
   overflow: hidden;
@@ -1093,11 +1334,12 @@ const STAGE_CSS = `
   flex: 1;
 }
 .sm-thumb-days {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--tone, var(--sm-fg));
   flex: none;
+  white-space: nowrap;
 }
 .sm-thumb-bar {
   width: 100%;
@@ -1361,6 +1603,162 @@ const STAGE_CSS = `
   word-break: break-word;
   max-height: 84px;
   overflow-y: auto;
+}
+
+/* Subscription Traffic & Sync Panels */
+.sm-traffic-panel {
+  padding: 11px 13px;
+  border-radius: 13px;
+  background: var(--sm-pill-bg);
+  border: 1px solid var(--sm-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sm-traffic-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sm-traffic-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--sm-fg);
+}
+.sm-traffic-rem {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--tone, var(--sm-accent));
+}
+.sm-traffic-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--sm-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sm-sync-warn {
+  padding: 8px 11px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--sm-warning) 45%, transparent);
+  background: color-mix(in srgb, var(--sm-warning) 13%, transparent);
+  color: var(--sm-warning);
+  font-size: 12px;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.sm-console-traffic {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--sm-input-bg);
+}
+.sm-console-traffic-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sm-console-traffic-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--sm-track);
+  overflow: hidden;
+}
+.sm-console-traffic-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--tone, var(--sm-accent));
+  transition: width 0.35s var(--sm-spring);
+}
+.sm-console-sync-err {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sm-warning);
+  word-break: break-word;
+}
+
+.sm-kind-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--sm-border);
+  background: var(--sm-input-bg);
+  align-self: flex-start;
+}
+.sm-kind-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--sm-muted);
+  border-radius: 9px;
+  padding: 6px 13px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+.sm-kind-btn:hover {
+  color: var(--sm-fg);
+}
+.sm-kind-btn.is-active {
+  background: var(--sm-accent);
+  color: var(--sm-accent-fg);
+}
+
+.sm-sub-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sm-sub-url-row .sm-input {
+  flex: 1;
+  min-width: 200px;
+}
+
+.sm-sub-preview {
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--sm-ok) 40%, transparent);
+  background: color-mix(in srgb, var(--sm-ok) 11%, transparent);
+  color: var(--sm-fg);
+  font-size: 12px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.sm-sub-preview[data-tone="warn"] {
+  border-color: color-mix(in srgb, var(--sm-warning) 45%, transparent);
+  background: color-mix(in srgb, var(--sm-warning) 12%, transparent);
+  color: var(--sm-warning);
+}
+
+.sm-ua-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
 }
 
 /* Overview List Mode inside Stage Card */
@@ -1963,8 +2361,8 @@ const STAGE_CSS = `
 
 @media (max-width: 1180px) {
   .sm-slot {
-    width: 114px;
-    height: 64px;
+    width: 152px;
+    height: 68px;
   }
   .sm-slot.is-empty {
     height: 54px;
@@ -1976,7 +2374,7 @@ const STAGE_CSS = `
   .sm-root[data-dock="right"] .sm-dock { right: 8px; gap: 8px; }
   .sm-console-launcher { padding: 6px 9px; font-size: 11.5px; gap: 5px; }
   .sm-strip { gap: 9px; }
-  .sm-slot { width: 112px; height: 60px; }
+  .sm-slot { width: 156px; height: 66px; }
   .sm-slot.is-empty { height: 52px; }
   .sm-root[data-dock="left"] .sm-stage-wrap,
   .sm-root[data-dock="right"] .sm-stage-wrap {
@@ -2014,6 +2412,16 @@ const STAGE_CSS = `
   }
 }
 
+@media (hover: none), (pointer: coarse) {
+  .sm-edge-sensor {
+    width: 28px;
+  }
+  .sm-grabber {
+    width: 16px;
+    height: 76px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sm-strip,
   .sm-slot,
@@ -2026,8 +2434,10 @@ const STAGE_CSS = `
   .sm-console-dialog,
   .sm-progress-fill,
   .sm-thumb-bar > i,
+  .sm-console-traffic-bar > i,
   .sm-overview-row,
   .sm-channel-pill,
+  .sm-kind-btn,
   .sm-btn {
     transition: none !important;
     animation: none !important;
@@ -2040,6 +2450,7 @@ export function createMonitorFrontend() {
   let currentCtx = null;
   let rootEl = null;
   let sensorEl = null;
+  let grabberEl = null;
   let grabberDotEl = null;
   let dockEl = null;
   let launcherEl = null;
@@ -2061,8 +2472,10 @@ export function createMonitorFrontend() {
   let stagedItemId = null;
   let overviewMode = false;
   let peekVisible = false;
+  let peekPinned = false;
   let peekTimer = null;
   let renewingId = null;
+  let syncingId = null;
   let refreshing = false;
   let lastClickRect = null;
   let closeAnim = null;
@@ -2086,6 +2499,9 @@ export function createMonitorFrontend() {
   let consoleError = '';
   let consoleBusy = false;
   let consoleCheckBusy = false;
+  let consoleSyncBusy = false;
+  let consoleParseBusy = false;
+  let consoleParsePreview = null;
   let consoleDefaultProfileBusy = false;
   let consoleSummaryBusy = false;
   let confirmDeleteId = null;
@@ -2179,6 +2595,20 @@ export function createMonitorFrontend() {
     return getMonitorConfig().notify.defaultRemindDays;
   }
 
+  function getDefaultTrafficPercents() {
+    if (Array.isArray(backendSummary?.subscription?.defaultTrafficRemindPercents)) {
+      return backendSummary.subscription.defaultTrafficRemindPercents;
+    }
+    return getMonitorConfig().subscription.defaultTrafficRemindPercents;
+  }
+
+  function getDefaultUserAgent() {
+    if (typeof backendSummary?.subscription?.defaultUserAgent === 'string' && backendSummary.subscription.defaultUserAgent) {
+      return backendSummary.subscription.defaultUserAgent;
+    }
+    return getMonitorConfig().subscription.defaultUserAgent;
+  }
+
   function getNotifyState() {
     const cfgNotify = getMonitorConfig().notify;
     const srv = backendSummary?.notify;
@@ -2247,11 +2677,19 @@ export function createMonitorFrontend() {
     if (item) {
       return {
         id: item.id,
+        kind: item.kind === 'subscription' ? 'subscription' : 'manual',
         name: item.name || '',
         expireDate: item.expireDate || '',
         cycle: item.cycle || 'monthly',
         price: item.price || '',
         remindDays: typeof item.remindDaysRaw === 'string' ? item.remindDaysRaw : '',
+        trafficRemindPercents:
+          typeof item.trafficRemindPercentsRaw === 'string' ? item.trafficRemindPercentsRaw : '',
+        subscriptionUrl: '',
+        hasSubscriptionUrl: Boolean(item.hasSubscriptionUrl),
+        subscriptionUrlMasked: item.subscriptionUrlMasked || '',
+        subscriptionUserAgent: item.subscriptionUserAgent || '',
+        parsedSubscription: null,
         notifyProfiles: Array.isArray(item.notifyProfiles) ? [...item.notifyProfiles] : [],
         renewUrl: item.renewUrl || '',
         note: item.note || '',
@@ -2260,11 +2698,18 @@ export function createMonitorFrontend() {
     }
     return {
       id: '',
+      kind: 'manual',
       name: '',
       expireDate: '',
       cycle: 'monthly',
       price: '',
       remindDays: '',
+      trafficRemindPercents: '',
+      subscriptionUrl: '',
+      hasSubscriptionUrl: false,
+      subscriptionUrlMasked: '',
+      subscriptionUserAgent: '',
+      parsedSubscription: null,
       notifyProfiles: [],
       renewUrl: '',
       note: '',
@@ -2279,19 +2724,32 @@ export function createMonitorFrontend() {
     }
   }
 
+  function hidePeek() {
+    clearPeekTimer();
+    if (peekVisible || peekPinned) {
+      peekVisible = false;
+      peekPinned = false;
+      syncVisibilityAttributes();
+    }
+  }
+
   function schedulePeekHide() {
+    if (peekPinned) return;
     clearPeekTimer();
     peekTimer = setTimeout(() => {
       peekTimer = null;
+      if (peekPinned) return;
       peekVisible = false;
       syncVisibilityAttributes();
     }, 280);
   }
 
-  function showPeek() {
+  function showPeek({ pin = false } = {}) {
     clearPeekTimer();
-    if (!peekVisible) {
-      peekVisible = true;
+    const changed = !peekVisible || (pin && !peekPinned);
+    if (pin) peekPinned = true;
+    peekVisible = true;
+    if (changed) {
       syncVisibilityAttributes();
     }
   }
@@ -2314,8 +2772,10 @@ export function createMonitorFrontend() {
     rootEl.dataset.dock = display.dockSide;
     rootEl.dataset.surface = resolveSurfaceTheme(display.cardTheme, currentHostTheme);
     rootEl.dataset.collapsed = collapsed ? 'true' : 'false';
+    rootEl.dataset.console = consoleOpen ? 'open' : 'closed';
     if (stripEl) stripEl.hidden = !stripVisible;
     if (sensorEl) sensorEl.hidden = !stripVisible || !effectiveAutoHide;
+    if (grabberEl) grabberEl.setAttribute('aria-expanded', String(!collapsed));
     if (stageWrapEl) stageWrapEl.hidden = !stageOpen;
     if (consoleBackdropEl) consoleBackdropEl.hidden = !consoleOpen;
     if (launcherEl) {
@@ -2498,6 +2958,9 @@ export function createMonitorFrontend() {
     if (stagedSlotId === null) return;
     if (immediate || !stageCardEl || prefersReducedMotion(rootEl?.ownerDocument) || typeof stageCardEl.animate !== 'function') {
       cancelClosing();
+      clearPeekTimer();
+      peekPinned = false;
+      peekVisible = false;
       stagedSlotId = null;
       stagedItemId = null;
       overviewMode = false;
@@ -2509,6 +2972,9 @@ export function createMonitorFrontend() {
     const finishClose = () => {
       cancelClosing();
       if (!active) return;
+      clearPeekTimer();
+      peekPinned = false;
+      peekVisible = false;
       stagedSlotId = null;
       stagedItemId = null;
       overviewMode = false;
@@ -2558,11 +3024,15 @@ export function createMonitorFrontend() {
   function openConsole({ view = 'list', item = null } = {}) {
     const wasHidden = !consoleOpen;
     cancelConsoleClosing();
+    clearPeekTimer();
+    peekPinned = false;
+    peekVisible = false;
     if (stagedSlotId !== null) {
       closeStage({ immediate: true });
     }
     clearConfirmDelete();
     consoleError = '';
+    consoleParsePreview = null;
     consoleOpen = true;
     consoleView = view === 'editor' ? 'editor' : 'list';
     if (consoleView === 'editor') {
@@ -2611,6 +3081,7 @@ export function createMonitorFrontend() {
       consoleEditingId = null;
       consoleDraft = null;
       consoleError = '';
+      consoleParsePreview = null;
       render();
     };
 
@@ -2794,6 +3265,7 @@ export function createMonitorFrontend() {
       consoleEditingId = null;
       consoleDraft = null;
       consoleError = '';
+      consoleParsePreview = null;
       clearConfirmDelete();
       currentCtx.toast?.(data.message || '监控项已保存', 'success');
       render();
@@ -2841,6 +3313,7 @@ export function createMonitorFrontend() {
       consoleEditingId = null;
       consoleDraft = null;
       consoleError = '';
+      consoleParsePreview = null;
       clearConfirmDelete();
       currentCtx.toast?.(data.message || '监控项已删除', 'success');
       render();
@@ -2886,6 +3359,134 @@ export function createMonitorFrontend() {
       consoleBusy = false;
       currentCtx.toast?.(error instanceof Error ? error.message : '切换状态失败', 'error');
       renderConsole({ preserveEditor: true });
+    }
+  }
+
+  async function syncSubscription(id = '') {
+    if (id ? syncingId || consoleSyncBusy : consoleSyncBusy) return;
+    if (!currentCtx?.backend?.request) {
+      currentCtx?.toast?.('当前环境未连接监控后端服务', 'error');
+      return;
+    }
+    if (id) syncingId = id;
+    else consoleSyncBusy = true;
+    renderStageOnlyIfOpen();
+    if (consoleOpen) renderConsole({ preserveEditor: true });
+
+    try {
+      const response = await currentCtx.backend.request('subscriptions/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(id ? { id } : {}),
+        ...(abortController ? { signal: abortController.signal } : {}),
+      });
+      if (!active) return;
+      const data = await response.json().catch(() => null);
+      if (data?.summary) applySummaryResponse(data.summary);
+      const tone = data?.tone || (response.ok && data?.ok ? 'success' : 'error');
+      const message =
+        data?.message || data?.error || (response.ok ? '订阅同步完成' : `订阅同步失败（HTTP ${response.status}）`);
+      currentCtx.toast?.(message, tone);
+      render();
+    } catch (error) {
+      if (active) {
+        currentCtx.toast?.(error instanceof Error ? error.message : '订阅同步失败', 'error');
+      }
+    } finally {
+      if (id) syncingId = null;
+      else consoleSyncBusy = false;
+      if (active) {
+        renderStageOnlyIfOpen();
+        if (consoleOpen) renderConsole({ preserveEditor: true });
+      }
+    }
+  }
+
+  async function parseSubscriptionDraft(draft) {
+    if (consoleParseBusy || !draft) return;
+    const rawUrl = typeof draft.subscriptionUrl === 'string' ? draft.subscriptionUrl.trim() : '';
+    if (rawUrl && !safeHttpUrl(rawUrl)) {
+      consoleParsePreview = { tone: 'warn', lines: ['订阅链接仅支持 http:// 或 https:// 开头的有效地址。'] };
+      renderConsole({ preserveEditor: false });
+      return;
+    }
+    if (!rawUrl && !(draft.id && draft.hasSubscriptionUrl)) {
+      consoleParsePreview = { tone: 'warn', lines: ['请先粘贴订阅链接，再点击读取。'] };
+      renderConsole({ preserveEditor: false });
+      return;
+    }
+    if (!currentCtx?.backend?.request) {
+      consoleParsePreview = { tone: 'warn', lines: ['当前环境未连接监控后端服务。'] };
+      renderConsole({ preserveEditor: false });
+      return;
+    }
+
+    consoleParseBusy = true;
+    consoleParsePreview = null;
+    consoleError = '';
+    renderConsole({ preserveEditor: false });
+
+    try {
+      const response = await currentCtx.backend.request('subscriptions/parse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          ...(rawUrl ? { url: rawUrl } : { itemId: draft.id }),
+          ...(draft.subscriptionUserAgent ? { userAgent: draft.subscriptionUserAgent } : {}),
+        }),
+        ...(abortController ? { signal: abortController.signal } : {}),
+      });
+      if (!active) return;
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok || !data?.parsed) {
+        const err = data?.error || `读取订阅失败（HTTP ${response.status}）`;
+        consoleParsePreview = { tone: 'warn', lines: [err] };
+        if (data?.partial) {
+          if (!draft.name.trim() && data.partial.profileTitle) {
+            draft.name = data.partial.profileTitle;
+          }
+          if (!draft.renewUrl.trim() && data.partial.profileWebPageUrl) {
+            draft.renewUrl = data.partial.profileWebPageUrl;
+          }
+        }
+        return;
+      }
+
+      const parsed = data.parsed;
+      draft.parsedSubscription = parsed;
+      if (!draft.name.trim() && parsed.profileTitle) {
+        draft.name = parsed.profileTitle;
+      }
+      if (parsed.expireDate) {
+        draft.expireDate = parsed.expireDate;
+      } else if (parsed.neverExpires) {
+        draft.expireDate = '';
+      }
+      if (!draft.renewUrl.trim() && parsed.profileWebPageUrl) {
+        draft.renewUrl = parsed.profileWebPageUrl;
+      }
+
+      const lines = [];
+      lines.push(data.message || '订阅解析成功');
+      if (parsed.expireDate) lines.push(`到期日期：${parsed.expireDate}`);
+      else if (parsed.neverExpires) lines.push('到期日期：长期有效（不限时）');
+      if (parsed.trafficText) lines.push(`流量信息：${parsed.trafficText}`);
+      if (parsed.profileTitle) lines.push(`订阅名称：${parsed.profileTitle}`);
+      if (parsed.profileWebPageUrl) lines.push(`官网链接：${parsed.profileWebPageUrl}`);
+      consoleParsePreview = { tone: 'ok', lines };
+      currentCtx.toast?.(data.message || '订阅信息读取成功', 'success');
+    } catch (error) {
+      if (active) {
+        consoleParsePreview = {
+          tone: 'warn',
+          lines: [error instanceof Error ? error.message : '读取订阅失败'],
+        };
+      }
+    } finally {
+      consoleParseBusy = false;
+      if (active && consoleOpen) {
+        renderConsole({ preserveEditor: false });
+      }
     }
   }
 
@@ -3038,9 +3639,11 @@ export function createMonitorFrontend() {
               s.kind,
               s.label,
               s.lead.id,
+              s.lead.kind || 'manual',
               s.lead.status,
               s.lead.cycleLabel,
               countdownParts(s.lead).compact,
+              s.lead.traffic?.usedPercent ?? null,
               Math.round(clamp(s.lead.progress, 0.06, 1) * 100),
               s.items.length,
             ]),
@@ -3143,14 +3746,21 @@ export function createMonitorFrontend() {
 
       const pill = doc.createElement('span');
       pill.className = 'sm-stack-count';
-      pill.textContent = slot.kind === 'stack' ? `${slot.items.length} 项` : lead.cycleLabel;
+      pill.textContent =
+        slot.kind === 'stack'
+          ? `${slot.items.length} 项`
+          : lead.kind === 'subscription'
+            ? '订阅'
+            : lead.cycleLabel;
       top.append(pill);
 
       const mid = doc.createElement('div');
       mid.className = 'sm-thumb-mid';
       const name = doc.createElement('span');
       name.className = 'sm-thumb-name';
-      name.textContent = slot.kind === 'stack' ? lead.name : slot.label;
+      const displayName = slot.kind === 'stack' ? lead.name : slot.label;
+      name.textContent = displayName;
+      name.title = displayName;
       const days = doc.createElement('span');
       days.className = 'sm-thumb-days';
       days.textContent = countInfo.compact;
@@ -3236,10 +3846,17 @@ export function createMonitorFrontend() {
       const dot = doc.createElement('i');
       dot.className = 'sm-dot';
       statusPill.append(dot, doc.createTextNode(statusBadgeText(activeItem.status)));
+      badges.append(statusPill);
+      if (activeItem.kind === 'subscription') {
+        const kindPill = doc.createElement('span');
+        kindPill.className = 'sm-pill';
+        kindPill.textContent = '节点订阅';
+        badges.append(kindPill);
+      }
       const cyclePill = doc.createElement('span');
       cyclePill.className = 'sm-pill';
       cyclePill.textContent = activeItem.cycleLabel;
-      badges.append(statusPill, cyclePill);
+      badges.append(cyclePill);
     } else {
       const overviewPill = doc.createElement('span');
       overviewPill.className = 'sm-pill';
@@ -3329,7 +3946,8 @@ export function createMonitorFrontend() {
         rName.textContent = item.name;
         const rSub = doc.createElement('div');
         rSub.className = 'sm-overview-sub';
-        rSub.textContent = [item.expireDate || '未设日期', item.cycleLabel, item.price]
+        const datePart = item.expireDate || (item.subscription?.neverExpires ? '长期有效' : '未设日期');
+        rSub.textContent = [datePart, item.traffic?.compactText, item.cycleLabel, item.price]
           .filter(Boolean)
           .join(' · ');
         left.append(rName, rSub);
@@ -3443,7 +4061,13 @@ export function createMonitorFrontend() {
     const sub = doc.createElement('div');
     sub.className = 'sm-hero-sub';
     const subLeft = doc.createElement('span');
-    subLeft.textContent = activeItem.cycleMonths > 0 ? '周期进度' : '临期窗口进度';
+    if (activeItem.primaryTrigger === 'traffic' || (!activeItem.validDate && activeItem.traffic)) {
+      subLeft.textContent = activeItem.traffic?.text || '流量使用进度';
+    } else if (!activeItem.validDate && activeItem.kind === 'subscription') {
+      subLeft.textContent = activeItem.subscription?.neverExpires ? '不限时套餐' : '订阅状态';
+    } else {
+      subLeft.textContent = activeItem.cycleMonths > 0 ? '周期进度' : '临期窗口进度';
+    }
     const subRight = doc.createElement('span');
     subRight.textContent = `${Math.round(clamp(activeItem.progress, 0, 1) * 100)}%`;
     sub.append(subLeft, subRight);
@@ -3451,16 +4075,89 @@ export function createMonitorFrontend() {
     hero.append(heroRow, track, sub);
     stageCardEl.append(hero);
 
+    // Subscription Traffic Panel & Sync Status
+    if (activeItem.kind === 'subscription' && activeItem.traffic) {
+      const tr = activeItem.traffic;
+      const panel = doc.createElement('div');
+      panel.className = 'sm-traffic-panel';
+      if (tr.status === 'exhausted' || tr.status === 'critical') panel.dataset.status = 'critical';
+      else if (tr.status === 'warning') panel.dataset.status = 'warning';
+      else panel.dataset.status = 'normal';
+
+      const tHead = doc.createElement('div');
+      tHead.className = 'sm-traffic-head';
+      const tTitle = doc.createElement('span');
+      tTitle.className = 'sm-traffic-title';
+      tTitle.textContent =
+        tr.total !== null && tr.total > 0 && tr.used !== null
+          ? `流量：${formatBytes(tr.used)} / ${formatBytes(tr.total)}`
+          : tr.text || '流量统计';
+      const tRem = doc.createElement('span');
+      tRem.className = 'sm-traffic-rem';
+      if (tr.total !== null && tr.total > 0 && tr.used !== null) {
+        const remBytes = tr.remaining ?? Math.max(0, tr.total - tr.used);
+        tRem.textContent =
+          tr.used >= tr.total
+            ? '已用尽'
+            : `剩余 ${formatBytes(remBytes)} (${Math.round(tr.remainingPercent ?? 0)}%)`;
+      } else {
+        tRem.textContent = tr.compactText || '';
+      }
+      tHead.append(tTitle, tRem);
+      panel.append(tHead);
+
+      if (tr.usedPercent !== null) {
+        const tTrack = doc.createElement('div');
+        tTrack.className = 'sm-console-traffic-bar';
+        const tFill = doc.createElement('i');
+        tFill.style.width = `${Math.round(clamp(tr.usedPercent, 0, 100))}%`;
+        tTrack.append(tFill);
+        panel.append(tTrack);
+      }
+
+      const tSub = doc.createElement('div');
+      tSub.className = 'sm-traffic-sub';
+      const ulDl = [];
+      if (tr.upload !== null) ulDl.push(`↑ ${formatBytes(tr.upload)}`);
+      if (tr.download !== null) ulDl.push(`↓ ${formatBytes(tr.download)}`);
+      const leftSpan = doc.createElement('span');
+      leftSpan.textContent = ulDl.length > 0 ? ulDl.join(' · ') : activeItem.subscriptionHost || '';
+      const rightSpan = doc.createElement('span');
+      const syncShort = formatDateTimeShort(activeItem.subscription?.lastSyncAt);
+      rightSpan.textContent = syncShort ? `同步于 ${syncShort}` : '尚未同步';
+      tSub.append(leftSpan, rightSpan);
+      panel.append(tSub);
+
+      stageCardEl.append(panel);
+    }
+
+    if (activeItem.kind === 'subscription' && activeItem.subscription?.lastSyncOk === false) {
+      const warnEl = doc.createElement('div');
+      warnEl.className = 'sm-sync-warn';
+      const fails = activeItem.subscription.consecutiveFailures || 1;
+      warnEl.textContent = `最近同步失败（连续 ${fails} 次）：${activeItem.subscription.lastSyncError || '请求失败'}`;
+      stageCardEl.append(warnEl);
+    }
+
     // Metadata Grid
     const notifyState = getNotifyState();
     const chDesc = describeItemChannels(activeItem, notifyState);
     const grid = doc.createElement('div');
     grid.className = 'sm-meta-grid';
+    const expireDisplay =
+      activeItem.expireDate ||
+      (activeItem.kind === 'subscription' && activeItem.subscription?.neverExpires ? '长期有效（不限时）' : '未设置');
     const cells = [
-      ['到期日期', activeItem.expireDate || '未设置', false, false],
+      ['到期日期', expireDisplay, false, false],
       ['续费周期', activeItem.cycleLabel, false, false],
       ['费用', activeItem.price || '未填写', false, false],
       ['提醒阈值', `${activeItem.remindDays.join(', ')} 天`, false, false],
+      ...(activeItem.kind === 'subscription'
+        ? [
+            ['流量预警', `${(activeItem.trafficRemindPercents || DEFAULT_TRAFFIC_REMIND_PERCENTS).join('%, ')}%`, false, false],
+            ['订阅来源', activeItem.subscriptionHost || '已配置', false, false],
+          ]
+        : []),
       ['通知渠道', chDesc.text, true, chDesc.missing],
     ];
     for (const [k, v, full, warn] of cells) {
@@ -3490,6 +4187,19 @@ export function createMonitorFrontend() {
     foot.className = 'sm-stage-foot';
     const btnGroup = doc.createElement('div');
     btnGroup.className = 'sm-btn-group';
+
+    if (activeItem.kind === 'subscription' && activeItem.hasSubscriptionUrl) {
+      const syncBtn = doc.createElement('button');
+      syncBtn.type = 'button';
+      syncBtn.className = 'sm-btn';
+      const isSyncing = syncingId === activeItem.id || consoleSyncBusy;
+      syncBtn.disabled = Boolean(syncingId) || consoleSyncBusy;
+      syncBtn.textContent = isSyncing ? '同步中…' : '立即同步';
+      syncBtn.addEventListener('click', () => {
+        void syncSubscription(activeItem.id);
+      });
+      btnGroup.append(syncBtn);
+    }
 
     if (activeItem.renewUrl) {
       const link = doc.createElement('a');
@@ -3568,6 +4278,18 @@ export function createMonitorFrontend() {
         openConsole({ view: 'editor', item: null });
       });
       actions.append(addBtn);
+
+      if (evaluated.counts.subscriptions > 0) {
+        const syncAllBtn = doc.createElement('button');
+        syncAllBtn.type = 'button';
+        syncAllBtn.className = 'sm-icon-btn';
+        syncAllBtn.textContent = consoleSyncBusy ? '同步中…' : '同步订阅';
+        syncAllBtn.disabled = consoleSyncBusy || Boolean(syncingId) || consoleBusy;
+        syncAllBtn.addEventListener('click', () => {
+          void syncSubscription('');
+        });
+        actions.append(syncAllBtn);
+      }
     }
 
     const checkBtn = doc.createElement('button');
@@ -3826,7 +4548,8 @@ export function createMonitorFrontend() {
       if (!matchesStatusFilter(item, consoleFilterStatus)) return false;
       if (query) {
         const chQuery = Array.isArray(item.notifyProfiles) ? item.notifyProfiles.join(' ') : '';
-        const hay = `${item.name}\n${item.price}\n${item.note}\n${item.cycleLabel}\n${chQuery}`.toLowerCase();
+        const kindQuery = item.kind === 'subscription' ? `节点订阅 ${item.subscriptionHost || ''}` : '';
+        const hay = `${item.name}\n${item.price}\n${item.note}\n${item.cycleLabel}\n${chQuery}\n${kindQuery}`.toLowerCase();
         if (!hay.includes(query)) return false;
       }
       return true;
@@ -3892,6 +4615,12 @@ export function createMonitorFrontend() {
       statusPill.textContent = statusBadgeText(item.status);
 
       titleRow.append(dot, nameEl, statusPill);
+      if (item.kind === 'subscription') {
+        const kindPill = doc.createElement('span');
+        kindPill.className = 'sm-pill';
+        kindPill.textContent = item.subscriptionHost ? `订阅 · ${item.subscriptionHost}` : '节点订阅';
+        titleRow.append(kindPill);
+      }
 
       const countdown = doc.createElement('span');
       countdown.className = 'sm-console-item-countdown';
@@ -3902,11 +4631,21 @@ export function createMonitorFrontend() {
       const meta = doc.createElement('div');
       meta.className = 'sm-console-item-meta';
       const chDesc = describeItemChannels(item, notifyState);
+      const expireLabel =
+        item.expireDate || (item.kind === 'subscription' && item.subscription?.neverExpires ? '长期有效（不限时）' : '未设置');
       const metaEntries = [
-        { text: `到期：${item.expireDate || '未设置'}`, warn: false },
+        { text: `到期：${expireLabel}`, warn: false },
         { text: `周期：${item.cycleLabel}`, warn: false },
         item.price ? { text: `费用：${item.price}`, warn: false } : null,
         { text: item.usesDefaultRemindDays ? '提醒：默认' : `提醒：${item.remindDays.join(', ')} 天`, warn: false },
+        item.kind === 'subscription'
+          ? {
+              text: item.usesDefaultTrafficRemindPercents
+                ? '流量预警：默认'
+                : `流量预警：${(item.trafficRemindPercents || []).join('%, ')}%`,
+              warn: false,
+            }
+          : null,
         { text: `渠道：${chDesc.text}`, warn: chDesc.missing },
       ].filter(Boolean);
       for (const entry of metaEntries) {
@@ -3918,6 +4657,44 @@ export function createMonitorFrontend() {
 
       card.append(top, meta);
 
+      if (item.kind === 'subscription' && item.traffic) {
+        const tr = item.traffic;
+        const trBox = doc.createElement('div');
+        trBox.className = 'sm-console-traffic';
+        if (tr.status === 'exhausted' || tr.status === 'critical') trBox.dataset.status = 'critical';
+        else if (tr.status === 'warning') trBox.dataset.status = 'warning';
+        else trBox.dataset.status = 'normal';
+
+        const trHead = doc.createElement('div');
+        trHead.className = 'sm-console-traffic-head';
+        const trLeft = doc.createElement('span');
+        trLeft.textContent = tr.text || '流量统计';
+        const trRight = doc.createElement('span');
+        const syncTime = formatDateTimeShort(item.subscription?.lastSyncAt);
+        trRight.textContent = syncTime ? `同步于 ${syncTime}` : '';
+        trHead.append(trLeft, trRight);
+        trBox.append(trHead);
+
+        if (tr.usedPercent !== null) {
+          const bar = doc.createElement('div');
+          bar.className = 'sm-console-traffic-bar';
+          const fill = doc.createElement('i');
+          fill.style.width = `${Math.round(clamp(tr.usedPercent, 0, 100))}%`;
+          bar.append(fill);
+          trBox.append(bar);
+        }
+
+        card.append(trBox);
+      }
+
+      if (item.kind === 'subscription' && item.subscription?.lastSyncOk === false) {
+        const syncErr = doc.createElement('div');
+        syncErr.className = 'sm-console-sync-err';
+        const fails = item.subscription.consecutiveFailures || 1;
+        syncErr.textContent = `最近同步失败（连续 ${fails} 次）：${item.subscription.lastSyncError || '请求失败'}`;
+        card.append(syncErr);
+      }
+
       if (item.note) {
         const noteEl = doc.createElement('div');
         noteEl.className = 'sm-console-item-note';
@@ -3927,6 +4704,18 @@ export function createMonitorFrontend() {
 
       const actions = doc.createElement('div');
       actions.className = 'sm-console-item-actions';
+
+      if (item.kind === 'subscription' && item.hasSubscriptionUrl) {
+        const syncBtn = doc.createElement('button');
+        syncBtn.type = 'button';
+        syncBtn.className = 'sm-btn sm-btn-sm';
+        syncBtn.textContent = syncingId === item.id ? '同步中…' : '立即同步';
+        syncBtn.disabled = Boolean(syncingId) || consoleSyncBusy || consoleBusy;
+        syncBtn.addEventListener('click', () => {
+          void syncSubscription(item.id);
+        });
+        actions.append(syncBtn);
+      }
 
       if (item.renewUrl) {
         const link = doc.createElement('a');
@@ -4140,6 +4929,7 @@ export function createMonitorFrontend() {
       consoleEditingId = null;
       consoleDraft = null;
       consoleError = '';
+      consoleParsePreview = null;
       renderConsole({ preserveEditor: false });
     });
 
@@ -4152,6 +4942,30 @@ export function createMonitorFrontend() {
     const form = doc.createElement('form');
     form.className = 'sm-console-form';
     form.noValidate = true;
+
+    const kindSwitch = doc.createElement('div');
+    kindSwitch.className = 'sm-kind-switch';
+    kindSwitch.setAttribute('role', 'tablist');
+    kindSwitch.setAttribute('aria-label', '监控类型');
+    const isSub = draft.kind === 'subscription';
+    for (const [kindVal, kindLabel] of [['manual', '手动到期'], ['subscription', '机场 / 节点订阅']]) {
+      const kBtn = doc.createElement('button');
+      kBtn.type = 'button';
+      kBtn.className = `sm-kind-btn${(draft.kind || 'manual') === kindVal ? ' is-active' : ''}`;
+      kBtn.setAttribute('role', 'tab');
+      kBtn.setAttribute('aria-selected', String((draft.kind || 'manual') === kindVal));
+      kBtn.textContent = kindLabel;
+      kBtn.disabled = consoleBusy || consoleParseBusy;
+      kBtn.addEventListener('click', () => {
+        if ((draft.kind || 'manual') === kindVal) return;
+        draft.kind = kindVal;
+        consoleError = '';
+        consoleParsePreview = null;
+        renderConsole({ preserveEditor: false });
+      });
+      kindSwitch.append(kBtn);
+    }
+    form.append(kindSwitch);
 
     const grid = doc.createElement('div');
     grid.className = 'sm-form-grid';
@@ -4179,6 +4993,58 @@ export function createMonitorFrontend() {
       return { wrap, label, attachHint };
     };
 
+    if (isSub) {
+      const subUrlHint =
+        draft.id && draft.hasSubscriptionUrl
+          ? `已保存订阅地址（${draft.subscriptionUrlMasked || '已隐藏'}）；留空则沿用原链接，填写新地址将覆盖。`
+          : '仅保存在服务端私有存储，不会在首页数据或通知消息中明文输出。';
+      const subUrlField = makeField('订阅链接', {
+        required: !(draft.id && draft.hasSubscriptionUrl),
+        full: true,
+        hint: subUrlHint,
+      });
+      const subRow = doc.createElement('div');
+      subRow.className = 'sm-sub-url-row';
+      const subUrlInput = doc.createElement('input');
+      subUrlInput.type = 'url';
+      subUrlInput.className = 'sm-input';
+      subUrlInput.name = 'subscriptionUrl';
+      subUrlInput.placeholder =
+        draft.id && draft.hasSubscriptionUrl
+          ? '留空保留已保存链接，或粘贴新订阅链接替换'
+          : 'https://example.com/api/v1/client/subscribe?token=…';
+      subUrlInput.value = draft.subscriptionUrl || '';
+      subUrlInput.addEventListener('input', () => {
+        draft.subscriptionUrl = subUrlInput.value;
+        draft.parsedSubscription = null;
+      });
+      const parseBtn = doc.createElement('button');
+      parseBtn.type = 'button';
+      parseBtn.className = 'sm-btn sm-btn-sm';
+      parseBtn.textContent = consoleParseBusy ? '读取中…' : '读取订阅信息';
+      parseBtn.disabled = consoleParseBusy || consoleBusy;
+      parseBtn.addEventListener('click', () => {
+        void parseSubscriptionDraft(draft);
+      });
+      subRow.append(subUrlInput, parseBtn);
+      subUrlField.wrap.append(subRow);
+      subUrlField.attachHint();
+
+      if (consoleParsePreview && Array.isArray(consoleParsePreview.lines) && consoleParsePreview.lines.length > 0) {
+        const previewEl = doc.createElement('div');
+        previewEl.className = 'sm-sub-preview';
+        previewEl.dataset.tone = consoleParsePreview.tone === 'warn' ? 'warn' : 'ok';
+        for (const line of consoleParsePreview.lines) {
+          const span = doc.createElement('span');
+          span.textContent = line;
+          previewEl.append(span);
+        }
+        subUrlField.wrap.append(previewEl);
+      }
+
+      grid.append(subUrlField.wrap);
+    }
+
     // Name (full width)
     const nameField = makeField('名称', { required: true, full: true });
     const nameInput = doc.createElement('input');
@@ -4186,7 +5052,9 @@ export function createMonitorFrontend() {
     nameInput.className = 'sm-input';
     nameInput.name = 'name';
     nameInput.required = true;
-    nameInput.placeholder = '例如 香港 VPS / Claude Pro / 主域名';
+    nameInput.placeholder = isSub
+      ? '例如 主力机场 / IEPL 专线（读取订阅后可自动预填）'
+      : '例如 香港 VPS / Claude Pro / 主域名';
     nameInput.value = draft.name;
     nameInput.addEventListener('input', () => {
       draft.name = nameInput.value;
@@ -4195,14 +5063,17 @@ export function createMonitorFrontend() {
     grid.append(nameField.wrap);
 
     // Expire Date + quick shift buttons
-    const dateField = makeField('到期日期', { required: true });
+    const dateField = makeField('到期日期', {
+      required: !isSub,
+      hint: isSub ? '自动同步；按量不限时套餐可留空' : '',
+    });
     const dateRow = doc.createElement('div');
     dateRow.className = 'sm-date-row';
     const dateInput = doc.createElement('input');
     dateInput.type = 'date';
     dateInput.className = 'sm-input';
     dateInput.name = 'expireDate';
-    dateInput.required = true;
+    dateInput.required = !isSub;
     dateInput.value = draft.expireDate;
     dateInput.addEventListener('input', () => {
       draft.expireDate = dateInput.value;
@@ -4223,6 +5094,7 @@ export function createMonitorFrontend() {
       dateRow.append(qBtn);
     }
     dateField.wrap.append(dateRow);
+    dateField.attachHint();
     grid.append(dateField.wrap);
 
     // Cycle
@@ -4273,6 +5145,54 @@ export function createMonitorFrontend() {
     remindField.wrap.append(remindInput);
     remindField.attachHint();
     grid.append(remindField.wrap);
+
+    if (isSub) {
+      const defaultPctList = getDefaultTrafficPercents().join(',');
+      const trafficField = makeField('流量预警阈值（已用 %）', {
+        hint: `留空继承全局默认（${defaultPctList}%）`,
+      });
+      const trafficInput = doc.createElement('input');
+      trafficInput.type = 'text';
+      trafficInput.className = 'sm-input';
+      trafficInput.name = 'trafficRemindPercents';
+      trafficInput.placeholder = `留空使用全局默认（${defaultPctList}）`;
+      trafficInput.value = draft.trafficRemindPercents || '';
+      trafficInput.addEventListener('input', () => {
+        draft.trafficRemindPercents = trafficInput.value;
+      });
+      trafficField.wrap.append(trafficInput);
+      trafficField.attachHint();
+      grid.append(trafficField.wrap);
+
+      const uaField = makeField('请求 User-Agent（可选）', {
+        hint: `留空使用全局默认（${getDefaultUserAgent()}）`,
+      });
+      const uaInput = doc.createElement('input');
+      uaInput.type = 'text';
+      uaInput.className = 'sm-input';
+      uaInput.name = 'subscriptionUserAgent';
+      uaInput.placeholder = getDefaultUserAgent();
+      uaInput.value = draft.subscriptionUserAgent || '';
+      uaInput.addEventListener('input', () => {
+        draft.subscriptionUserAgent = uaInput.value;
+      });
+      const uaPresets = doc.createElement('div');
+      uaPresets.className = 'sm-ua-presets';
+      for (const preset of SUBSCRIPTION_UA_PRESETS) {
+        const pBtn = doc.createElement('button');
+        pBtn.type = 'button';
+        pBtn.className = 'sm-quick-btn';
+        pBtn.textContent = preset.label;
+        pBtn.addEventListener('click', () => {
+          draft.subscriptionUserAgent = preset.value;
+          uaInput.value = preset.value;
+        });
+        uaPresets.append(pBtn);
+      }
+      uaField.wrap.append(uaInput, uaPresets);
+      uaField.attachHint();
+      grid.append(uaField.wrap);
+    }
 
     // Notify Channels Picker (full width)
     const channelField = makeField('通知渠道', {
@@ -4377,6 +5297,7 @@ export function createMonitorFrontend() {
       consoleEditingId = null;
       consoleDraft = null;
       consoleError = '';
+      consoleParsePreview = null;
       renderConsole({ preserveEditor: false });
     });
 
@@ -4473,9 +5394,11 @@ export function createMonitorFrontend() {
       sensorEl = doc.createElement('div');
       sensorEl.className = 'sm-edge-sensor';
       const grabber = doc.createElement('button');
+      grabberEl = grabber;
       grabber.type = 'button';
       grabber.className = 'sm-grabber';
       grabber.setAttribute('aria-label', '呼出到期监控卡片');
+      grabber.setAttribute('aria-expanded', 'false');
       grabberDotEl = doc.createElement('span');
       grabberDotEl.className = 'sm-grabber-dot';
       grabber.append(grabberDotEl);
@@ -4552,24 +5475,37 @@ export function createMonitorFrontend() {
         }
       });
 
-      const onEnter = () => showPeek();
-      const onLeave = () => schedulePeekHide();
-      sensorEl.addEventListener('pointerenter', onEnter);
-      sensorEl.addEventListener('pointerleave', onLeave);
+      const onPointerEnter = event => {
+        if (event?.pointerType === 'touch') return;
+        showPeek();
+      };
+      const onPointerLeave = event => {
+        if (event?.pointerType === 'touch') return;
+        schedulePeekHide();
+      };
+      sensorEl.addEventListener('pointerenter', onPointerEnter);
+      sensorEl.addEventListener('pointerleave', onPointerLeave);
       grabber.addEventListener('click', () => {
-        if (peekVisible) schedulePeekHide();
-        else showPeek();
+        if (peekVisible && peekPinned) {
+          hidePeek();
+        } else {
+          showPeek({ pin: true });
+        }
       });
-      grabber.addEventListener('focus', onEnter);
-      stripEl.addEventListener('pointerenter', onEnter);
-      stripEl.addEventListener('pointerleave', onLeave);
-      stripEl.addEventListener('focusin', onEnter);
+      grabber.addEventListener('focus', () => {
+        if (grabber.matches?.(':focus-visible')) showPeek();
+      });
+      stripEl.addEventListener('pointerenter', onPointerEnter);
+      stripEl.addEventListener('pointerleave', onPointerLeave);
+      stripEl.addEventListener('focusin', () => {
+        if (!peekPinned) showPeek();
+      });
       stripEl.addEventListener('focusout', e => {
         if (!stripEl.contains(e.relatedTarget)) schedulePeekHide();
       });
 
       const onDocPointerDown = event => {
-        if (!active || stagedSlotId === null) return;
+        if (!active || (stagedSlotId === null && !peekVisible)) return;
         const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
         if (
           path.includes(stageCardEl) ||
@@ -4580,7 +5516,11 @@ export function createMonitorFrontend() {
         ) {
           return;
         }
-        closeStage();
+        if (stagedSlotId !== null) {
+          closeStage();
+        } else if (peekVisible) {
+          hidePeek();
+        }
       };
       const onKeyDown = event => {
         if (event.key !== 'Escape') return;
@@ -4591,6 +5531,7 @@ export function createMonitorFrontend() {
             consoleEditingId = null;
             consoleDraft = null;
             consoleError = '';
+            consoleParsePreview = null;
             renderConsole({ preserveEditor: false });
           } else {
             closeConsole();
@@ -4599,6 +5540,10 @@ export function createMonitorFrontend() {
         }
         if (stagedSlotId !== null) {
           closeStage();
+          return;
+        }
+        if (peekVisible) {
+          hidePeek();
         }
       };
       const onResize = () => {
@@ -4668,6 +5613,7 @@ export function createMonitorFrontend() {
       rootEl?.remove();
       rootEl = null;
       sensorEl = null;
+      grabberEl = null;
       grabberDotEl = null;
       dockEl = null;
       launcherEl = null;
@@ -4688,6 +5634,7 @@ export function createMonitorFrontend() {
       stagedItemId = null;
       overviewMode = false;
       peekVisible = false;
+      peekPinned = false;
       renderedStripSignature = null;
       stripEntrancePlayed = false;
       consoleOpen = false;
@@ -4697,8 +5644,14 @@ export function createMonitorFrontend() {
       consoleFilterStatus = 'all';
       consoleSearch = '';
       consoleError = '';
+      peekTimer = null;
+      renewingId = null;
+      syncingId = null;
       consoleBusy = false;
       consoleCheckBusy = false;
+      consoleSyncBusy = false;
+      consoleParseBusy = false;
+      consoleParsePreview = null;
       consoleDefaultProfileBusy = false;
       consoleSummaryBusy = false;
       currentCtx = null;

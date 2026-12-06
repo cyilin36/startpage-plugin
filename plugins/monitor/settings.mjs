@@ -1,4 +1,11 @@
-import { DEFAULT_REMIND_DAYS, parseRemindDays } from './core.mjs';
+import {
+  DEFAULT_REMIND_DAYS,
+  DEFAULT_TRAFFIC_REMIND_PERCENTS,
+  parseRemindDays,
+  parseTrafficThresholds,
+  safeHttpUrl,
+} from './core.mjs';
+import { DEFAULT_SUBSCRIPTION_USER_AGENT } from './subscription.mjs';
 
 export const settingsSchema = {
   version: 1,
@@ -66,9 +73,58 @@ export const settingsSchema = {
       ],
     },
     {
+      id: 'subscription',
+      title: '节点订阅同步',
+      description: '配置机场 / 节点订阅链接的后台自动同步间隔、流量预警阈值及可选代理；订阅链接本身仅保存在服务端私有存储中。',
+      fields: [
+        {
+          key: 'subscription.syncIntervalHours',
+          type: 'number',
+          label: '订阅自动同步间隔（小时）',
+          description: '建议 6–12 小时，避免过于频繁请求订阅接口触发风控或限流。',
+          min: 1,
+          max: 168,
+          step: 1,
+          default: 6,
+        },
+        {
+          key: 'subscription.defaultTrafficRemindPercents',
+          type: 'text',
+          label: '默认流量预警阈值（%）',
+          description: '填写逗号分隔的已用流量百分比（如 80,90,95），达到后推送告警。单个订阅可在监控台中单独覆盖。',
+          default: '80,90,95',
+        },
+        {
+          key: 'subscription.defaultUserAgent',
+          type: 'text',
+          label: '默认请求 User-Agent',
+          description: '部分机场会根据客户端 User-Agent 返回 subscription-userinfo 响应头；单条订阅可单独覆盖。',
+          default: DEFAULT_SUBSCRIPTION_USER_AGENT,
+        },
+        {
+          key: 'subscription.proxyUrl',
+          type: 'text',
+          label: '订阅请求代理（可选）',
+          description: '若服务端无法直连部分订阅域名，可填写本地 HTTP/HTTPS 代理地址（敏感信息仅服务端使用）。',
+          placeholder: '例如 http://127.0.0.1:7890',
+          secret: true,
+        },
+        {
+          key: 'subscription.syncNow',
+          type: 'action',
+          label: '立即同步订阅',
+          buttonLabel: '立即同步全部订阅',
+          busyLabel: '同步中…',
+          actionId: 'sync-subscriptions',
+          backendRoute: 'subscriptions/sync',
+          description: '立刻拉取所有已启用的节点订阅最新到期时间与流量余量（使用当前页面参数，未保存代理/UA草稿也可直接测试）。',
+        },
+      ],
+    },
+    {
       id: 'notify',
       title: '到期提醒与通知',
-      description: '联动「通知」插件自动推送到期提醒与汇总简报。请先在「通知」插件中配置好发送渠道，再到首页「监控台」弹窗中为默认或单个监控项选择接收渠道。',
+      description: '联动「通知」插件自动推送到期提醒、流量预警与汇总简报。请先在「通知」插件中配置好发送渠道，再到首页「监控台」弹窗中为默认或单个监控项选择接收渠道。',
       fields: [
         {
           key: 'notify.enabled',
@@ -151,13 +207,13 @@ export const settingsSchema = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.2.0',
+  version: '1.3.0',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
   workArea: { anchor: 'fullscreen' },
   dynamicWorkArea: true,
-  description: '监控 VPS、订阅、域名等服务到期日期，提供独立监控台配置与 macOS 台前调度风格首页卡片并联动通知插件告警。',
+  description: '监控 VPS、机场/节点订阅（自动同步到期时间与流量余量）、域名等服务到期状态，提供独立监控台配置与 macOS 台前调度风格首页卡片并联动通知插件告警。',
   settings: settingsSchema,
 };
 
@@ -194,6 +250,19 @@ export function readMonitorConfig(rawConfig) {
     maxSlots: clampInt(rawDisplay.maxSlots, 2, 8, 5),
   };
 
+  const rawSubscription = isObject(root.subscription) ? root.subscription : {};
+  const rawUa = typeof rawSubscription.defaultUserAgent === 'string' ? rawSubscription.defaultUserAgent.trim() : '';
+  const defaultUserAgent = rawUa && !/[\r\n]/.test(rawUa) ? rawUa.slice(0, 200) : DEFAULT_SUBSCRIPTION_USER_AGENT;
+  const subscription = {
+    syncIntervalHours: clampInt(rawSubscription.syncIntervalHours, 1, 168, 6),
+    defaultTrafficRemindPercents: parseTrafficThresholds(
+      rawSubscription.defaultTrafficRemindPercents,
+      DEFAULT_TRAFFIC_REMIND_PERCENTS,
+    ),
+    defaultUserAgent,
+    proxyUrl: safeHttpUrl(rawSubscription.proxyUrl),
+  };
+
   const rawNotify = isObject(root.notify) ? root.notify : {};
   const digestMode = ['off', 'daily', 'weekly'].includes(rawNotify.digestMode)
     ? rawNotify.digestMode
@@ -211,6 +280,7 @@ export function readMonitorConfig(rawConfig) {
 
   return {
     display,
+    subscription,
     notify,
   };
 }

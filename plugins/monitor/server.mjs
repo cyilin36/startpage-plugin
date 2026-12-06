@@ -6,12 +6,15 @@ import {
   collectDueAlerts,
   evaluateMonitorState,
   formatAlertNotification,
+  formatBytes,
   formatSummaryNotification,
   normalizeMonitorItem,
   normalizeStoredItem,
+  normalizeSubscriptionSnapshot,
   shouldSendDigest,
 } from './core.mjs';
 import { manifest, readLegacyItems, readMonitorConfig } from './settings.mjs';
+import { DEFAULT_SUBSCRIPTION_USER_AGENT, fetchSubscriptionInfo } from './subscription.mjs';
 
 export const NOTIFY_CHANNEL = 'startpage.ext-notify.send';
 export const NOTIFY_STATUS_CHANNEL = 'startpage.ext-notify.status';
@@ -207,6 +210,117 @@ function normalizeStorage(rawDoc) {
   };
 }
 
+function applySubscriptionFetchResult(item, fetchResult, nowIso, notifiedMap) {
+  const prevSnap = normalizeSubscriptionSnapshot(item.subscription);
+  if (fetchResult?.ok && isObject(fetchResult.data)) {
+    const d = fetchResult.data;
+    const nextSnap = normalizeSubscriptionSnapshot({
+      upload: d.upload ?? null,
+      download: d.download ?? null,
+      used: d.used ?? null,
+      total: d.total ?? null,
+      remaining: d.remaining ?? null,
+      expireTimestamp: d.expireTimestamp ?? null,
+      neverExpires: d.neverExpires === true || d.expireTimestamp === 0,
+      profileWebPageUrl: d.profileWebPageUrl || prevSnap?.profileWebPageUrl || '',
+      profileTitle: d.profileTitle || prevSnap?.profileTitle || '',
+      updateIntervalHours: d.updateIntervalHours ?? prevSnap?.updateIntervalHours ?? null,
+      source: d.source || prevSnap?.source || '',
+      lastSyncAt: nowIso,
+      lastSyncOk: true,
+      lastSyncError: '',
+      consecutiveFailures: 0,
+    });
+
+    const nextItem = {
+      ...item,
+      subscription: nextSnap,
+      updatedAt: nowIso,
+    };
+
+    if (typeof d.expireDate === 'string' && d.expireDate) {
+      if (d.expireDate !== item.expireDate && isObject(notifiedMap?.[item.id])) {
+        notifiedMap[item.id] = {
+          ...notifiedMap[item.id],
+          expireDate: d.expireDate,
+          thresholds: [],
+        };
+      }
+      nextItem.expireDate = d.expireDate;
+    } else if (d.expireTimestamp === 0 || d.neverExpires === true) {
+      nextItem.expireDate = '';
+    }
+
+    if (!nextItem.renewUrl && d.profileWebPageUrl) {
+      nextItem.renewUrl = d.profileWebPageUrl;
+    }
+
+    if (isObject(notifiedMap?.[item.id])) {
+      notifiedMap[item.id] = {
+        ...notifiedMap[item.id],
+        syncFailureAlerted: false,
+      };
+    }
+
+    return nextItem;
+  }
+
+  const nextFailures = (prevSnap?.consecutiveFailures || 0) + 1;
+  const errMsg = typeof fetchResult?.error === 'string' && fetchResult.error.trim()
+    ? fetchResult.error.trim().slice(0, 300)
+    : '订阅同步失败';
+  const nextSnap = normalizeSubscriptionSnapshot({
+    ...(prevSnap || {}),
+    lastSyncAt: nowIso,
+    lastSyncOk: false,
+    lastSyncError: errMsg,
+    consecutiveFailures: nextFailures,
+  });
+
+  return {
+    ...item,
+    subscription: nextSnap,
+    updatedAt: nowIso,
+  };
+}
+
+function buildParsedPreview(data) {
+  const used = data.used ?? null;
+  const total = data.total ?? null;
+  const remaining = data.remaining ?? null;
+  let usedPercent = null;
+  let remainingPercent = null;
+  let trafficText = '';
+
+  if (total !== null && total > 0 && used !== null) {
+    usedPercent = Math.round(Math.min(100, Math.max(0, (used / total) * 100)) * 10) / 10;
+    remainingPercent = Math.round(Math.max(0, 100 - usedPercent) * 10) / 10;
+    trafficText = `已用 ${formatBytes(used)} / ${formatBytes(total)}（${Math.round(usedPercent)}%）`;
+  } else if (remaining !== null) {
+    trafficText = `剩余流量 ${formatBytes(remaining)}`;
+  } else if (used !== null) {
+    trafficText = `已用流量 ${formatBytes(used)}`;
+  }
+
+  return {
+    upload: data.upload ?? null,
+    download: data.download ?? null,
+    used,
+    total,
+    remaining,
+    usedPercent,
+    remainingPercent,
+    trafficText,
+    expireTimestamp: data.expireTimestamp ?? null,
+    expireDate: data.expireDate || '',
+    neverExpires: data.neverExpires === true || data.expireTimestamp === 0,
+    profileTitle: data.profileTitle || '',
+    profileWebPageUrl: data.profileWebPageUrl || '',
+    updateIntervalHours: data.updateIntervalHours ?? null,
+    source: data.source || '',
+  };
+}
+
 export function createMonitorBackend(dependencies = {}) {
   const now = dependencies.now ?? Date.now;
   const notifyTimeoutMs =
@@ -219,6 +333,7 @@ export function createMonitorBackend(dependencies = {}) {
   const sendNotification = dependencies.sendNotification ?? defaultNotifier.send;
   const isNotifyAvailable = dependencies.isNotifyAvailable ?? defaultNotifier.isAvailable;
   const getNotifyStatus = dependencies.getNotifyStatus;
+  const fetchSubscription = dependencies.fetchSubscription ?? fetchSubscriptionInfo;
 
   function readNotifyChannelInfo() {
     if (typeof getNotifyStatus === 'function') {
@@ -336,6 +451,12 @@ export function createMonitorBackend(dependencies = {}) {
             ok: true,
             ...evaluated,
             display: config.display,
+            subscription: {
+              syncIntervalHours: config.subscription.syncIntervalHours,
+              defaultTrafficRemindPercents: config.subscription.defaultTrafficRemindPercents,
+              defaultUserAgent: config.subscription.defaultUserAgent,
+              hasProxy: Boolean(config.subscription.proxyUrl),
+            },
             notify: {
               enabled: config.notify.enabled,
               defaultProfile,
@@ -366,13 +487,121 @@ export function createMonitorBackend(dependencies = {}) {
           };
         }
 
+        async function syncSubscriptionItems(storage, config, { itemIds = null, force = false } = {}) {
+          const nowMs = now();
+          const nowIso = new Date(nowMs).toISOString();
+          const intervalMs = (config.subscription.syncIntervalHours || 6) * 3_600_000;
+          const idFilter = Array.isArray(itemIds) && itemIds.length > 0 ? new Set(itemIds) : null;
+
+          const targets = [];
+          for (let i = 0; i < storage.items.length; i++) {
+            const item = storage.items[i];
+            if (item.kind !== 'subscription' || !item.subscriptionUrl) continue;
+            if (idFilter) {
+              if (!idFilter.has(item.id)) continue;
+            } else if (!item.enabled) {
+              continue;
+            }
+            if (!force) {
+              const lastMs = item.subscription?.lastSyncAt ? Date.parse(item.subscription.lastSyncAt) : Number.NaN;
+              if (Number.isFinite(lastMs) && nowMs - lastMs < intervalMs) {
+                continue;
+              }
+            }
+            targets.push({ index: i, item });
+          }
+
+          if (targets.length === 0) {
+            return { attempted: 0, synced: 0, failed: 0, changed: false, results: [] };
+          }
+
+          const nextItems = [...storage.items];
+          const nextNotified = { ...storage.notified };
+          const results = [];
+          let synced = 0;
+          let failed = 0;
+          let cursor = 0;
+          const concurrency = Math.min(3, targets.length);
+
+          async function worker() {
+            while (cursor < targets.length && active && !lifecycle.signal.aborted) {
+              const current = targets[cursor++];
+              const ua =
+                current.item.subscriptionUserAgent ||
+                config.subscription.defaultUserAgent ||
+                DEFAULT_SUBSCRIPTION_USER_AGENT;
+              let res;
+              try {
+                res = await fetchSubscription(current.item.subscriptionUrl, {
+                  userAgent: ua,
+                  proxyUrl: config.subscription.proxyUrl,
+                  signal: lifecycle.signal,
+                  nowMs: now(),
+                });
+              } catch (err) {
+                res = {
+                  ok: false,
+                  code: 'network-error',
+                  error: err instanceof Error ? err.message : '订阅请求失败',
+                };
+              }
+              if (!active) return;
+
+              const updatedItem = applySubscriptionFetchResult(
+                current.item,
+                res,
+                new Date(now()).toISOString() || nowIso,
+                nextNotified,
+              );
+              nextItems[current.index] = updatedItem;
+
+              if (res?.ok) {
+                synced++;
+                results.push({ id: current.item.id, name: current.item.name, ok: true });
+              } else {
+                failed++;
+                results.push({
+                  id: current.item.id,
+                  name: current.item.name,
+                  ok: false,
+                  error: res?.error || '订阅同步失败',
+                });
+              }
+            }
+          }
+
+          await Promise.all(Array.from({ length: concurrency }, () => worker()));
+          if (!active) {
+            return { attempted: targets.length, synced, failed, changed: false, results };
+          }
+
+          storage.items = nextItems;
+          storage.notified = nextNotified;
+          return {
+            attempted: targets.length,
+            synced,
+            failed,
+            changed: targets.length > 0,
+            results,
+          };
+        }
+
         async function runCheck({ draftConfig, isDraft = false, forceAlerts = true } = {}) {
           if (!active) {
             return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
           }
           const config = readMonitorConfig(draftConfig ?? getSavedConfig());
-          const nowMs = now();
           const storage = await readStorage();
+
+          let syncReport = { attempted: 0, synced: 0, failed: 0, changed: false, results: [] };
+          if (!isDraft) {
+            syncReport = await syncSubscriptionItems(storage, config, { force: false });
+            if (!active) {
+              return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
+            }
+          }
+
+          const nowMs = now();
           const evaluated = evaluateMonitorState(config, nowMs, storage.items);
           const due = collectDueAlerts(evaluated, storage);
           const shouldPersist = !isDraft;
@@ -533,31 +762,36 @@ export function createMonitorBackend(dependencies = {}) {
               code: lastErrorCode || 'delivery-failed',
               tone: lastErrorCode === 'notify-unavailable' ? 'warn' : 'error',
               error: errorMsg,
-              message: `巡检完成（共 ${evaluated.counts.enabled} 项启用，${due.alerts.length} 项触发告警），但通知发送失败：${errorMsg}`,
+              message: `巡检完成（共 ${evaluated.counts.enabled} 项启用，${due.alerts.length} 条触发告警），但通知发送失败：${errorMsg}`,
               alertsPending: due.alerts.length,
               alertsSent,
               digestSent,
+              syncReport,
               counts: evaluated.counts,
             };
           }
 
           let message;
           let tone = 'success';
+          const syncSuffix =
+            syncReport.attempted > 0
+              ? `（同步订阅 ${syncReport.synced}/${syncReport.attempted}${syncReport.failed > 0 ? `，失败 ${syncReport.failed}` : ''}）`
+              : '';
           if (!config.notify.enabled) {
             tone = 'info';
-            message = `巡检完成：共 ${evaluated.counts.enabled} 项启用，${evaluated.counts.urgent} 项需关注（后台通知当前已关闭）。`;
+            message = `巡检完成：共 ${evaluated.counts.enabled} 项启用，${evaluated.counts.urgent} 项需关注${syncSuffix}（后台通知当前已关闭）。`;
           } else if (alertsSent > 0 && digestSent) {
-            message = `巡检完成：已发送 ${alertsSent} 项到期告警与今日汇总简报。`;
+            message = `巡检完成：已发送 ${alertsSent} 条告警与今日汇总简报${syncSuffix}。`;
           } else if (alertsSent > 0) {
-            message = `巡检完成：已发送 ${alertsSent} 项到期告警${isDraft ? '（草稿预览未写入去重记录）' : ''}。`;
+            message = `巡检完成：已发送 ${alertsSent} 条告警${isDraft ? '（草稿预览未写入去重记录）' : ''}${syncSuffix}。`;
           } else if (digestSent) {
-            message = '巡检完成：无新增阈值告警，已发送定时汇总简报。';
+            message = `巡检完成：无新增阈值告警，已发送定时汇总简报${syncSuffix}。`;
           } else if (due.alerts.length === 0) {
             tone = 'info';
-            message = `巡检完成：共 ${evaluated.counts.enabled} 项启用，暂无需要新推送的告警。`;
+            message = `巡检完成：共 ${evaluated.counts.enabled} 项启用，暂无需要新推送的告警${syncSuffix}。`;
           } else {
             tone = 'info';
-            message = '巡检完成。';
+            message = `巡检完成${syncSuffix}。`;
           }
 
           return {
@@ -567,6 +801,7 @@ export function createMonitorBackend(dependencies = {}) {
             alertsPending: due.alerts.length,
             alertsSent,
             digestSent,
+            syncReport,
             counts: evaluated.counts,
           };
         }
@@ -631,6 +866,169 @@ export function createMonitorBackend(dependencies = {}) {
           return enqueue(() => runCheck({ draftConfig, isDraft, forceAlerts: true }));
         }
 
+        async function handleParseSubscription(payload) {
+          if (!active) {
+            return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
+          }
+          if (!isObject(payload)) {
+            return { status: 400, body: { ok: false, error: '请求参数无效。' } };
+          }
+
+          let targetUrl = typeof payload.url === 'string' ? payload.url.trim() : '';
+          const itemId = typeof payload.itemId === 'string' ? payload.itemId.trim() : '';
+          let savedUa = '';
+
+          if (!targetUrl && itemId) {
+            const storage = await readStorage();
+            const found = storage.items.find(it => it.id === itemId);
+            if (!found || found.kind !== 'subscription' || !found.subscriptionUrl) {
+              return { status: 404, body: { ok: false, error: '未找到已保存的订阅链接。' } };
+            }
+            targetUrl = found.subscriptionUrl;
+            savedUa = found.subscriptionUserAgent || '';
+          }
+
+          if (!targetUrl) {
+            return { status: 400, body: { ok: false, error: '请输入要读取的订阅链接。' } };
+          }
+
+          const config = readMonitorConfig(getSavedConfig());
+          const rawUa = typeof payload.userAgent === 'string' ? payload.userAgent.trim() : '';
+          if (rawUa && /[\r\n]/.test(rawUa)) {
+            return { status: 400, body: { ok: false, error: 'User-Agent 不能包含换行符。' } };
+          }
+          const userAgent = rawUa || savedUa || config.subscription.defaultUserAgent || DEFAULT_SUBSCRIPTION_USER_AGENT;
+
+          const res = await fetchSubscription(targetUrl, {
+            userAgent,
+            proxyUrl: config.subscription.proxyUrl,
+            signal: lifecycle.signal,
+            nowMs: now(),
+          });
+          if (!active) {
+            return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
+          }
+          if (!res?.ok) {
+            const status = res?.code === 'invalid-url' || res?.code === 'invalid-proxy' ? 400 : 502;
+            return {
+              status,
+              body: {
+                ok: false,
+                code: res?.code || 'fetch-failed',
+                error: res?.error || '读取订阅失败',
+                ...(res?.partial ? { partial: res.partial } : {}),
+              },
+            };
+          }
+
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              parsed: buildParsedPreview(res.data),
+              message: res.data.source === 'body' ? '已从节点列表识别订阅信息' : '已从订阅响应头读取信息',
+            },
+          };
+        }
+
+        async function handleSyncSubscriptions(payload) {
+          if (!active) {
+            return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
+          }
+          if (payload !== undefined && !isObject(payload)) {
+            return { ok: false, code: 'invalid-request', tone: 'error', error: '请求参数无效。', message: '请求参数无效。' };
+          }
+          const { draftConfig, isDraft } = resolveDraftFlag(payload);
+          const config = readMonitorConfig(draftConfig ?? getSavedConfig());
+          const storage = await readStorage();
+          const targetId = typeof payload?.id === 'string' && payload.id.trim() ? payload.id.trim() : '';
+
+          if (targetId) {
+            const found = storage.items.find(it => it.id === targetId);
+            if (!found) {
+              return { ok: false, code: 'not-found', tone: 'error', error: '未找到对应的监控项。', message: '未找到对应的监控项。' };
+            }
+            if (found.kind !== 'subscription' || !found.subscriptionUrl) {
+              return { ok: false, code: 'invalid-request', tone: 'error', error: '该监控项未配置订阅链接。', message: '该监控项未配置订阅链接。' };
+            }
+          }
+
+          const report = await syncSubscriptionItems(storage, config, {
+            itemIds: targetId ? [targetId] : null,
+            force: true,
+          });
+          if (!active) {
+            return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
+          }
+
+          if (report.attempted === 0) {
+            const evaluated = evaluateMonitorState(config, now(), storage.items);
+            return {
+              ok: true,
+              tone: 'info',
+              attempted: 0,
+              synced: 0,
+              failed: 0,
+              message: '当前没有已启用的节点订阅监控项。',
+              summary: buildSummaryPayload(config, evaluated, storage),
+            };
+          }
+
+          if (!isDraft && report.changed) {
+            try {
+              await writeStorageOrThrow(storage);
+            } catch (error) {
+              const errRes = storageErrorResponse(error);
+              return {
+                ok: false,
+                code: 'storage-error',
+                tone: 'error',
+                error: errRes.body.error,
+                message: errRes.body.error,
+              };
+            }
+          }
+
+          const evaluated = evaluateMonitorState(config, now(), storage.items);
+          const summary = buildSummaryPayload(config, evaluated, storage);
+
+          if (targetId && report.failed > 0) {
+            const errText = report.results[0]?.error || '订阅同步失败';
+            return {
+              ok: false,
+              code: 'sync-failed',
+              tone: 'error',
+              attempted: report.attempted,
+              synced: report.synced,
+              failed: report.failed,
+              results: report.results,
+              error: errText,
+              message: `同步失败：${errText}`,
+              summary,
+            };
+          }
+
+          const tone = report.failed === 0 ? 'success' : report.synced > 0 ? 'warn' : 'error';
+          const ok = report.synced > 0;
+          const message = targetId
+            ? `已同步「${report.results[0]?.name || targetId}」最新订阅信息`
+            : report.failed === 0
+              ? `已同步 ${report.synced} 个节点订阅${isDraft ? '（草稿预览未写入）' : ''}`
+              : `订阅同步完成：成功 ${report.synced}，失败 ${report.failed}`;
+
+          return {
+            ok,
+            tone,
+            attempted: report.attempted,
+            synced: report.synced,
+            failed: report.failed,
+            results: report.results,
+            ...(ok ? {} : { error: message }),
+            message,
+            summary,
+          };
+        }
+
         async function handleSaveItem(payload) {
           if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
           if (!isObject(payload)) {
@@ -641,14 +1039,15 @@ export function createMonitorBackend(dependencies = {}) {
           const targetId = typeof payload.id === 'string' && payload.id.trim() ? payload.id.trim() : '';
           const timestamp = new Date(now()).toISOString();
           let savedItem;
+          let existing = null;
 
           if (targetId) {
             const index = storage.items.findIndex(item => item.id === targetId);
             if (index < 0) {
               return { status: 404, body: { ok: false, error: '未找到对应的监控项。' } };
             }
-            const existing = storage.items[index];
-            const norm = normalizeMonitorItem(payload, { existingId: targetId });
+            existing = storage.items[index];
+            const norm = normalizeMonitorItem(payload, { existingId: targetId, existingItem: existing });
             if (!norm.ok) {
               return { status: 400, body: { ok: false, error: norm.error } };
             }
@@ -657,10 +1056,6 @@ export function createMonitorBackend(dependencies = {}) {
               createdAt: existing.createdAt || timestamp,
               updatedAt: timestamp,
             };
-            storage.items = storage.items.map((item, idx) => (idx === index ? savedItem : item));
-            if (existing.expireDate !== savedItem.expireDate && Object.hasOwn(storage.notified, targetId)) {
-              delete storage.notified[targetId];
-            }
           } else {
             const existingIds = new Set(storage.items.map(item => item.id));
             const generateId = () => {
@@ -679,25 +1074,75 @@ export function createMonitorBackend(dependencies = {}) {
               createdAt: timestamp,
               updatedAt: timestamp,
             };
-            storage.items = [...storage.items, savedItem];
           }
 
+          const nextNotified = { ...storage.notified };
+          if (targetId && existing && existing.expireDate !== savedItem.expireDate && Object.hasOwn(nextNotified, targetId)) {
+            nextNotified[targetId] = {
+              ...nextNotified[targetId],
+              expireDate: savedItem.expireDate,
+              thresholds: [],
+            };
+          }
+
+          const config = readMonitorConfig(getSavedConfig());
+          const subUrlChanged = Boolean(
+            savedItem.kind === 'subscription' &&
+            (!existing || existing.kind !== 'subscription' || existing.subscriptionUrl !== savedItem.subscriptionUrl),
+          );
+          let syncNotice = '';
+          if (
+            savedItem.kind === 'subscription' &&
+            savedItem.subscriptionUrl &&
+            (subUrlChanged || !savedItem.subscription) &&
+            !isObject(payload.subscription)
+          ) {
+            const ua =
+              savedItem.subscriptionUserAgent ||
+              config.subscription.defaultUserAgent ||
+              DEFAULT_SUBSCRIPTION_USER_AGENT;
+            const fetchRes = await fetchSubscription(savedItem.subscriptionUrl, {
+              userAgent: ua,
+              proxyUrl: config.subscription.proxyUrl,
+              signal: lifecycle.signal,
+              nowMs: now(),
+            });
+            if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
+            savedItem = applySubscriptionFetchResult(
+              savedItem,
+              fetchRes,
+              new Date(now()).toISOString(),
+              nextNotified,
+            );
+            if (!fetchRes?.ok) {
+              syncNotice = fetchRes?.error || '初次同步失败';
+            }
+          }
+
+          if (targetId) {
+            const index = storage.items.findIndex(item => item.id === targetId);
+            storage.items = storage.items.map((item, idx) => (idx === index ? savedItem : item));
+          } else {
+            storage.items = [...storage.items, savedItem];
+          }
+          storage.notified = nextNotified;
           storage.itemsInitialized = true;
+
           try {
             await writeStorageOrThrow(storage);
           } catch (error) {
             return storageErrorResponse(error);
           }
 
-          const config = readMonitorConfig(getSavedConfig());
           const evaluated = evaluateMonitorState(config, now(), storage.items);
           const evaluatedItem = evaluated.items.find(item => item.id === savedItem.id) || null;
+          const baseMsg = targetId ? `已保存「${savedItem.name}」` : `已添加「${savedItem.name}」`;
           return {
             status: 200,
             body: {
               ok: true,
               item: evaluatedItem,
-              message: targetId ? `已保存「${savedItem.name}」` : `已添加「${savedItem.name}」`,
+              message: syncNotice ? `${baseMsg}（订阅同步失败：${syncNotice}）` : baseMsg,
               summary: buildSummaryPayload(config, evaluated, storage),
             },
           };
@@ -815,7 +1260,11 @@ export function createMonitorBackend(dependencies = {}) {
           storage.items = storage.items.map((item, idx) => (idx === index ? updatedItem : item));
           storage.itemsInitialized = true;
           if (Object.hasOwn(storage.notified, targetId)) {
-            delete storage.notified[targetId];
+            storage.notified[targetId] = {
+              ...storage.notified[targetId],
+              expireDate: nextExpireDate,
+              thresholds: [],
+            };
           }
 
           try {
@@ -876,11 +1325,13 @@ export function createMonitorBackend(dependencies = {}) {
           }
           if (!active) return;
           const config = readMonitorConfig(getSavedConfig());
-          if (!config.notify.enabled) return;
-          const intervalMs = config.notify.checkIntervalMinutes * 60_000;
+          const intervalMinutes = config.notify.enabled
+            ? config.notify.checkIntervalMinutes
+            : Math.min(60, config.subscription.syncIntervalHours * 60);
+          const intervalMs = Math.max(1, intervalMinutes) * 60_000;
           timer = setInterval(() => {
             if (!active) return;
-            void enqueue(() => runCheck({ forceAlerts: true }));
+            void enqueue(() => runCheck({ forceAlerts: config.notify.enabled }));
           }, intervalMs);
           timer.unref?.();
         }
@@ -888,6 +1339,7 @@ export function createMonitorBackend(dependencies = {}) {
         function statusCodeForAction(result) {
           if (result.ok) return 200;
           if (result.code === 'invalid-request') return 400;
+          if (result.code === 'not-found') return 404;
           if (result.code === 'notify-unavailable' || result.code === 'stopped') return 503;
           if (result.code === 'timeout') return 504;
           return 502;
@@ -980,6 +1432,34 @@ export function createMonitorBackend(dependencies = {}) {
         );
 
         unregister.push(
+          ctx.route('POST', 'subscriptions/parse', async (req, res) => {
+            let payload;
+            try {
+              payload = await readPayload(req, { allowEmpty: false });
+            } catch {
+              reply(res, 400, { ok: false, error: '请求参数无效。' });
+              return;
+            }
+            const outcome = await enqueue(() => handleParseSubscription(payload));
+            reply(res, outcome.status, outcome.body);
+          }),
+        );
+
+        unregister.push(
+          ctx.route('POST', 'subscriptions/sync', async (req, res) => {
+            let payload;
+            try {
+              payload = await readPayload(req, { allowEmpty: true });
+            } catch {
+              reply(res, 400, { ok: false, tone: 'error', error: '请求参数无效。', message: '请求参数无效。' });
+              return;
+            }
+            const result = await enqueue(() => handleSyncSubscriptions(payload));
+            reply(res, statusCodeForAction(result), result);
+          }),
+        );
+
+        unregister.push(
           ctx.route('POST', 'check', async (req, res) => {
             let payload;
             try {
@@ -1024,13 +1504,17 @@ export function createMonitorBackend(dependencies = {}) {
         if (typeof ctx.action === 'function') {
           unregister.push(ctx.action('check-now', invocation => handleCheckRequest(invocation)));
           unregister.push(ctx.action('send-summary', invocation => runTestSummary(invocation)));
+          unregister.push(
+            ctx.action('sync-subscriptions', invocation => enqueue(() => handleSyncSubscriptions(invocation))),
+          );
         }
 
         // Mount-time migration, check & schedule
         scheduleTimer();
         void enqueue(() => readStorage({ migrateLegacy: true }));
-        if (readMonitorConfig(getSavedConfig()).notify.enabled && dependencies.autoCheckOnMount !== false) {
-          void enqueue(() => runCheck({ forceAlerts: true }));
+        if (dependencies.autoCheckOnMount !== false) {
+          const initialCfg = readMonitorConfig(getSavedConfig());
+          void enqueue(() => runCheck({ forceAlerts: initialCfg.notify.enabled }));
         }
 
         let cleaned = false;
@@ -1052,8 +1536,9 @@ export function createMonitorBackend(dependencies = {}) {
           if (!active) return;
           currentCtx = nextCtx;
           scheduleTimer();
-          if (readMonitorConfig(getSavedConfig()).notify.enabled && dependencies.autoCheckOnMount !== false) {
-            void enqueue(() => runCheck({ forceAlerts: true }));
+          if (dependencies.autoCheckOnMount !== false) {
+            const nextCfg = readMonitorConfig(getSavedConfig());
+            void enqueue(() => runCheck({ forceAlerts: nextCfg.notify.enabled }));
           }
         };
       },
