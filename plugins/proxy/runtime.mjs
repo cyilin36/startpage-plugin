@@ -281,83 +281,79 @@ export function createGlobalProxyController(dependencies = {}) {
     const BaseHttpsAgent = originals.httpsAgent.constructor;
     const BaseHttpAgent = originals.httpAgent.constructor;
 
-    class ProxyHttpsAgent extends BaseHttpsAgent {
-      addRequest(req, options) {
-        if (req.method === 'CONNECT') {
-          return originals.httpsAgent.addRequest(req, options);
-        }
-        const target = buildTargetFromHttpAgentOptions('https:', req, options);
-        if (!target || !decideProxyRoute(target, config).useProxy) {
-          return originals.httpsAgent.addRequest(req, options);
-        }
-        return super.addRequest(req, options);
+    // Keep native Agent constructor intact so Node's `agent: false` (`new globalAgent.constructor()`)
+    // creates an unproxied native Agent instead of inheriting proxy overrides.
+    const nextHttpsAgent = new BaseHttpsAgent({ keepAlive: false });
+    nextHttpsAgent.addRequest = function addRequest(req, options) {
+      if (req.method === 'CONNECT') {
+        return originals.httpsAgent.addRequest(req, options);
       }
+      const target = buildTargetFromHttpAgentOptions('https:', req, options);
+      if (!target || !decideProxyRoute(target, config).useProxy) {
+        return originals.httpsAgent.addRequest(req, options);
+      }
+      return BaseHttpsAgent.prototype.addRequest.call(this, req, options);
+    };
+    nextHttpsAgent.createConnection = function createConnection(options, callback) {
+      const hostname = extractHostname(options?.hostname || options?.host || '');
+      const port = options?.port ? Number(options.port) : 443;
+      const servername = extractHostname(options?.servername || hostname);
+      const tlsOptions = {};
+      if (options && 'rejectUnauthorized' in options) {
+        tlsOptions.rejectUnauthorized = options.rejectUnauthorized;
+      }
+      if (options && options.ca) tlsOptions.ca = options.ca;
 
-      createConnection(options, callback) {
-        const hostname = extractHostname(options?.hostname || options?.host || '');
-        const port = options?.port ? Number(options.port) : 443;
-        const servername = extractHostname(options?.servername || hostname);
-        const tlsOptions = {};
-        if (options && 'rejectUnauthorized' in options) {
-          tlsOptions.rejectUnauthorized = options.rejectUnauthorized;
+      tunnelFn(
+        proxy,
+        { protocol: 'https:', hostname, port, servername },
+        { timeoutMs, dialTcp, dialTls, tlsOptions },
+      )
+        .then(sock => callback(null, sock))
+        .catch(err => callback(err));
+    };
+
+    const nextHttpAgent = new BaseHttpAgent({ keepAlive: false });
+    nextHttpAgent.addRequest = function addRequest(req, options) {
+      if (req.method === 'CONNECT') {
+        return originals.httpAgent.addRequest(req, options);
+      }
+      const target = buildTargetFromHttpAgentOptions('http:', req, options);
+      if (!target || !decideProxyRoute(target, config).useProxy) {
+        return originals.httpAgent.addRequest(req, options);
+      }
+      if (proxy.kind === 'http') {
+        const { authority } = normalizeHttpAgentTargetUrl(req, options);
+        if (!req._header && !req.headersSent && typeof req.path === 'string' && !/^https?:\/\//i.test(req.path)) {
+          req.path = `http://${authority}${req.path}`;
+          if (!req.getHeader('host')) {
+            req.setHeader('host', authority);
+          }
+          if (proxy.authHeader && !req.getHeader('proxy-authorization')) {
+            req.setHeader('proxy-authorization', proxy.authHeader);
+          }
         }
-        if (options && options.ca) tlsOptions.ca = options.ca;
-
+      }
+      return BaseHttpAgent.prototype.addRequest.call(this, req, options);
+    };
+    nextHttpAgent.createConnection = function createConnection(options, callback) {
+      const hostname = extractHostname(options?.hostname || options?.host || '');
+      const port = options?.port ? Number(options.port) : 80;
+      if (proxy.kind === 'socks5') {
         tunnelFn(
           proxy,
-          { protocol: 'https:', hostname, port, servername },
-          { timeoutMs, dialTcp, dialTls, tlsOptions },
+          { protocol: 'http:', hostname, port },
+          { timeoutMs, dialTcp, dialTls },
         )
           .then(sock => callback(null, sock))
           .catch(err => callback(err));
+        return;
       }
-    }
+      directDial(proxy)
+        .then(sock => callback(null, sock))
+        .catch(err => callback(err));
+    };
 
-    class ProxyHttpAgent extends BaseHttpAgent {
-      addRequest(req, options) {
-        if (req.method === 'CONNECT') {
-          return originals.httpAgent.addRequest(req, options);
-        }
-        const target = buildTargetFromHttpAgentOptions('http:', req, options);
-        if (!target || !decideProxyRoute(target, config).useProxy) {
-          return originals.httpAgent.addRequest(req, options);
-        }
-        if (proxy.kind === 'http') {
-          const { authority } = normalizeHttpAgentTargetUrl(req, options);
-          if (!req._header && !req.headersSent && typeof req.path === 'string' && !/^https?:\/\//i.test(req.path)) {
-            req.path = `http://${authority}${req.path}`;
-            if (!req.getHeader('host')) {
-              req.setHeader('host', authority);
-            }
-            if (proxy.authHeader && !req.getHeader('proxy-authorization')) {
-              req.setHeader('proxy-authorization', proxy.authHeader);
-            }
-          }
-        }
-        return super.addRequest(req, options);
-      }
-
-      createConnection(options, callback) {
-        const hostname = extractHostname(options?.hostname || options?.host || '');
-        const port = options?.port ? Number(options.port) : 80;
-        if (proxy.kind === 'socks5') {
-          tunnelFn(
-            proxy,
-            { protocol: 'http:', hostname, port },
-            { timeoutMs, dialTcp, dialTls },
-          )
-            .then(sock => callback(null, sock))
-            .catch(err => callback(err));
-          return;
-        }
-        directDial(proxy)
-          .then(sock => callback(null, sock))
-          .catch(err => callback(err));
-      }
-    }
-
-    const nextHttpsAgent = new ProxyHttpsAgent({ keepAlive: false });
-    const nextHttpAgent = new ProxyHttpAgent({ keepAlive: false });
     installedAgents.push(nextHttpsAgent, nextHttpAgent);
     httpsMod.globalAgent = nextHttpsAgent;
     httpMod.globalAgent = nextHttpAgent;
