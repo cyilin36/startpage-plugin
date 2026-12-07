@@ -32,7 +32,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.3.1',
+  version: '1.3.2',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -1420,6 +1420,7 @@ const STAGE_CSS = `
 
 /* Active Stage Container & Card */
 .sm-stage-wrap {
+  box-sizing: border-box;
   position: fixed;
   inset: 0;
   display: flex;
@@ -1429,18 +1430,17 @@ const STAGE_CSS = `
   pointer-events: none;
   z-index: 4;
 }
-.sm-root[data-dock="left"] .sm-stage-wrap { padding-left: 196px; }
-.sm-root[data-dock="right"] .sm-stage-wrap { padding-right: 196px; }
 .sm-stage-wrap[hidden] { display: none; }
 
 .sm-stage-card {
+  box-sizing: border-box;
   pointer-events: auto;
   width: min(440px, 100%);
-  max-height: min(620px, calc(100vh - 48px));
+  max-height: min(680px, calc(100vh - 48px));
+  max-height: min(680px, calc(100dvh - 48px));
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px 20px;
+  padding: 0;
   border-radius: 20px;
   border: 1px solid var(--sm-border);
   background: var(--sm-surface-strong);
@@ -1459,10 +1459,28 @@ const STAGE_CSS = `
 }
 
 .sm-stage-head {
+  flex: none;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--sm-border);
+}
+.sm-stage-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  padding: 14px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sm-stage-body > * {
+  flex-shrink: 0;
 }
 .sm-stage-title-group {
   min-width: 0;
@@ -1828,9 +1846,6 @@ const STAGE_CSS = `
   display: flex;
   flex-direction: column;
   gap: 8px;
-  overflow-y: auto;
-  max-height: 360px;
-  padding-right: 2px;
 }
 .sm-overview-row {
   appearance: none;
@@ -1877,12 +1892,14 @@ const STAGE_CSS = `
 
 /* Footer Actions */
 .sm-stage-foot {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding-top: 2px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--sm-border);
 }
 .sm-btn-group {
   display: flex;
@@ -1964,6 +1981,7 @@ const STAGE_CSS = `
 
 /* Monitoring Console Modal */
 .sm-console-backdrop {
+  box-sizing: border-box;
   position: fixed;
   inset: 0;
   display: flex;
@@ -1981,8 +1999,10 @@ const STAGE_CSS = `
 }
 
 .sm-console-dialog {
+  box-sizing: border-box;
   width: min(760px, 100%);
   max-height: min(86vh, 720px);
+  max-height: min(86dvh, 720px);
   display: flex;
   flex-direction: column;
   border-radius: 22px;
@@ -2027,6 +2047,9 @@ const STAGE_CSS = `
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
   padding: 16px 20px;
   display: flex;
   flex-direction: column;
@@ -2442,13 +2465,23 @@ const STAGE_CSS = `
   .sm-strip { gap: 9px; }
   .sm-slot { width: 156px; height: 66px; }
   .sm-slot.is-empty { height: 52px; }
-  .sm-root[data-dock="left"] .sm-stage-wrap,
-  .sm-root[data-dock="right"] .sm-stage-wrap {
+  .sm-stage-wrap {
     padding: 16px;
   }
   .sm-stage-card {
-    padding: 15px 16px;
+    max-height: calc(100vh - 32px);
+    max-height: calc(100dvh - 32px);
     border-radius: 16px;
+  }
+  .sm-stage-head {
+    padding: 15px 16px 12px;
+  }
+  .sm-stage-body {
+    padding: 12px 16px 15px;
+    gap: 12px;
+  }
+  .sm-stage-foot {
+    padding: 11px 16px 14px;
   }
   .sm-console-backdrop {
     padding: 12px;
@@ -3001,6 +3034,9 @@ export function createMonitorFrontend() {
     ghostEl.style.height = `${cardRect.height}px`;
     ghostEl.style.transformOrigin = 'center center';
     rootEl.append(ghostEl);
+    const srcBody = stageCardEl.querySelector?.('.sm-stage-body');
+    const ghostBody = ghostEl.querySelector?.('.sm-stage-body');
+    if (srcBody && ghostBody) ghostBody.scrollTop = srcBody.scrollTop;
 
     const isRight = getDisplay().dockSide === 'right';
     const dockSign = isRight ? 1 : -1;
@@ -4052,6 +4088,10 @@ export function createMonitorFrontend() {
     head.append(titleGroup, tools);
     stageCardEl.append(head);
 
+    const body = doc.createElement('div');
+    body.className = 'sm-stage-body';
+    stageCardEl.append(body);
+
     // Overview List Mode
     if (overviewMode) {
       const listEl = doc.createElement('div');
@@ -4090,7 +4130,7 @@ export function createMonitorFrontend() {
         });
         listEl.append(row);
       }
-      stageCardEl.append(listEl);
+      body.append(listEl);
       return;
     }
 
@@ -4121,7 +4161,7 @@ export function createMonitorFrontend() {
       });
       btnRow.append(goConsoleBtn, goSettingsBtn);
       emptyBox.append(p, btnRow);
-      stageCardEl.append(emptyBox);
+      body.append(emptyBox);
       return;
     }
 
@@ -4146,7 +4186,7 @@ export function createMonitorFrontend() {
         });
         tabs.append(tab);
       }
-      stageCardEl.append(tabs);
+      body.append(tabs);
     }
 
     // Hero Countdown
@@ -4196,7 +4236,7 @@ export function createMonitorFrontend() {
     sub.append(subLeft, subRight);
 
     hero.append(heroRow, track, sub);
-    stageCardEl.append(hero);
+    body.append(hero);
 
     // Subscription Traffic Panel & Sync Status
     if (activeItem.kind === 'subscription' && activeItem.traffic) {
@@ -4251,7 +4291,7 @@ export function createMonitorFrontend() {
       tSub.append(leftSpan, rightSpan);
       panel.append(tSub);
 
-      stageCardEl.append(panel);
+      body.append(panel);
     }
 
     if (activeItem.kind === 'subscription' && activeItem.subscription?.lastSyncOk === false) {
@@ -4259,7 +4299,7 @@ export function createMonitorFrontend() {
       warnEl.className = 'sm-sync-warn';
       const fails = activeItem.subscription.consecutiveFailures || 1;
       warnEl.textContent = `最近同步失败（连续 ${fails} 次）：${activeItem.subscription.lastSyncError || '请求失败'}`;
-      stageCardEl.append(warnEl);
+      body.append(warnEl);
     }
 
     // Metadata Grid
@@ -4296,13 +4336,13 @@ export function createMonitorFrontend() {
       cell.append(label, val);
       grid.append(cell);
     }
-    stageCardEl.append(grid);
+    body.append(grid);
 
     if (activeItem.note) {
       const noteEl = doc.createElement('div');
       noteEl.className = 'sm-note';
       noteEl.textContent = activeItem.note;
-      stageCardEl.append(noteEl);
+      body.append(noteEl);
     }
 
     // Footer Actions
@@ -4360,8 +4400,10 @@ export function createMonitorFrontend() {
       }
     }
 
-    foot.append(btnGroup, metaInfo);
-    stageCardEl.append(foot);
+    if (btnGroup.childNodes.length > 0 || metaInfo.textContent) {
+      foot.append(btnGroup, metaInfo);
+      stageCardEl.append(foot);
+    }
   }
 
   function renderConsoleHeader(evaluated) {
