@@ -7,6 +7,39 @@ const SUBSCRIPTION_UA_PRESETS = [
   { label: 'Shadowrocket', value: 'Shadowrocket/2276' },
 ];
 
+const DEFAULT_AI_SYNC_INTERVAL_MINUTES = 10;
+const DEFAULT_AI_BALANCE_REMIND_THRESHOLDS = [10, 5, 1];
+const DEFAULT_AI_QUOTA_REMIND_PERCENTS = [80, 90, 95];
+const AI_QUOTA_WINDOW_ORDER = ['rolling', 'weekly', 'monthly'];
+const AI_QUOTA_WINDOW_LABELS = {
+  rolling: '5小时',
+  weekly: '周',
+  monthly: '月',
+};
+const DEFAULT_AI_QUOTA_ALERT_WINDOWS = ['weekly', 'monthly'];
+const AI_PROVIDERS = {
+  deepseek: {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    mode: 'balance',
+    defaultName: 'DeepSeek API',
+    consoleUrl: 'https://platform.deepseek.com/top_up',
+    keyPlaceholder: 'sk-…',
+    modeTag: '按量余额',
+    description: '按量余额监控（总余额、充值余额、赠金余额与可用状态）',
+  },
+  'opencode-go': {
+    id: 'opencode-go',
+    label: 'OpenCode Go',
+    mode: 'quota',
+    defaultName: 'OpenCode Go',
+    consoleUrl: 'https://opencode.ai/zen',
+    keyPlaceholder: 'oc_sk_…',
+    modeTag: '多窗口配额',
+    description: '多窗口配额监控（5小时 / 周 / 月使用率与重置倒计时）',
+  },
+};
+
 const NOTIFY_PRESET_LABELS = {
   resend: '邮件 · Resend',
   brevo: '邮件 · Brevo',
@@ -32,13 +65,13 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.3.2',
+  version: '1.4.0',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
   workArea: { anchor: 'fullscreen' },
   dynamicWorkArea: true,
-  description: '监控 VPS、机场/节点订阅（自动同步到期时间与流量余量）、域名等服务到期状态，提供独立监控台配置与 macOS 台前调度风格首页卡片并联动通知插件告警。',
+  description: '监控 VPS、机场/节点订阅（自动同步到期时间与流量余量）、AI 订阅（DeepSeek / OpenCode Go 余额与配额）、域名等服务到期状态，提供独立监控台配置与 macOS 台前调度风格首页卡片并联动通知插件告警。',
   settings: {
     version: 1,
     sections: [
@@ -150,6 +183,47 @@ export const manifest = {
             actionId: 'sync-subscriptions',
             backendRoute: 'subscriptions/sync',
             description: '立刻拉取所有已启用的节点订阅最新到期时间与流量余量（使用当前页面参数，未保存代理/UA草稿也可直接测试）。',
+          },
+        ],
+      },
+      {
+        id: 'ai',
+        title: 'AI 订阅监控',
+        description: '配置 DeepSeek（余额型）与 OpenCode Go（多窗口配额型）的后台自动检测频率与默认告警阈值；API Key 仅保存在服务端私有存储中。',
+        fields: [
+          {
+            key: 'ai.syncIntervalMinutes',
+            type: 'number',
+            label: 'AI 自动检测间隔（分钟）',
+            description: '后台每隔多少分钟自动拉取一次 AI 订阅余额或配额使用率，默认每 10 分钟检测一次。',
+            min: 1,
+            max: 1440,
+            step: 1,
+            default: DEFAULT_AI_SYNC_INTERVAL_MINUTES,
+          },
+          {
+            key: 'ai.defaultBalanceRemindThresholds',
+            type: 'text',
+            label: '默认低余额预警阈值',
+            description: '适用于 DeepSeek 等余额型平台，填写逗号分隔的余额数值（如 10,5,1），低于阈值后推送告警。',
+            default: '10,5,1',
+          },
+          {
+            key: 'ai.defaultQuotaRemindPercents',
+            type: 'text',
+            label: '默认配额预警阈值（%）',
+            description: '适用于 OpenCode Go 等配额型平台，填写逗号分隔的已用百分比（如 80,90,95），达到后推送告警。',
+            default: '80,90,95',
+          },
+          {
+            key: 'ai.syncNow',
+            type: 'action',
+            label: '立即同步 AI',
+            buttonLabel: '立即同步全部 AI 监控',
+            busyLabel: '同步中…',
+            actionId: 'sync-ai',
+            backendRoute: 'ai/sync',
+            description: '立刻拉取所有已启用的 AI 订阅最新余额或配额状态。',
           },
         ],
       },
@@ -372,6 +446,56 @@ function formatBytes(bytes) {
   return `${Number(val.toFixed(decimals))} ${units[idx]}`;
 }
 
+function formatCurrencyAmount(amount, currency = 'CNY') {
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) return '未知';
+  const cur = typeof currency === 'string' && currency.trim() ? currency.trim().toUpperCase() : 'CNY';
+  const numStr = amount > 0 && amount < 0.01 ? Number(amount.toFixed(4)).toString() : amount.toFixed(2);
+  if (cur === 'CNY' || cur === 'RMB') return `¥${numStr}`;
+  if (cur === 'USD') return `$${numStr}`;
+  if (cur === 'EUR') return `€${numStr}`;
+  return `${numStr} ${cur}`;
+}
+
+function parseBalanceThresholds(raw, fallback = DEFAULT_AI_BALANCE_REMIND_THRESHOLDS) {
+  const copy = [...fallback];
+  if (raw === undefined || raw === null) return copy;
+  if (Array.isArray(raw)) {
+    const parsed = raw
+      .map(n => (typeof n === 'number' ? n : Number.parseFloat(String(n))))
+      .filter(n => Number.isFinite(n) && n >= 0 && n <= 1_000_000)
+      .map(n => Math.round(n * 10_000) / 10_000);
+    return parsed.length > 0 ? [...new Set(parsed)].sort((a, b) => b - a) : copy;
+  }
+  if (typeof raw !== 'string') return copy;
+  const trimmed = raw.trim();
+  if (!trimmed) return copy;
+  const parsed = [];
+  for (const token of trimmed.split(/[\s,，、;；¥$]+/).filter(Boolean)) {
+    if (!/^\d+(?:\.\d{1,4})?$/.test(token)) continue;
+    const val = Number.parseFloat(token);
+    if (Number.isFinite(val) && val >= 0 && val <= 1_000_000) {
+      parsed.push(Math.round(val * 10_000) / 10_000);
+    }
+  }
+  return parsed.length > 0 ? [...new Set(parsed)].sort((a, b) => b - a) : copy;
+}
+
+function parseQuotaThresholds(raw, fallback = DEFAULT_AI_QUOTA_REMIND_PERCENTS) {
+  return parseTrafficThresholds(raw, fallback);
+}
+
+function normalizeQuotaAlertWindows(raw, fallback = DEFAULT_AI_QUOTA_ALERT_WINDOWS) {
+  if (!Array.isArray(raw)) return [...fallback];
+  const validSet = new Set();
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue;
+    const key = entry.trim();
+    if (AI_QUOTA_WINDOW_ORDER.includes(key)) validSet.add(key);
+  }
+  const ordered = AI_QUOTA_WINDOW_ORDER.filter(w => validSet.has(w));
+  return ordered.length > 0 ? ordered : [...fallback];
+}
+
 function safeHttpUrl(raw) {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
@@ -408,7 +532,7 @@ function normalizeNotifyProfiles(raw) {
 
 function validateItemDraft(raw) {
   if (!isObject(raw)) return { ok: false, error: '监控项参数格式无效。' };
-  const kind = raw.kind === 'subscription' ? 'subscription' : 'manual';
+  const kind = raw.kind === 'subscription' ? 'subscription' : raw.kind === 'ai' ? 'ai' : 'manual';
   const name = typeof raw.name === 'string' ? raw.name.trim() : '';
   if (!name) return { ok: false, error: '请输入监控项名称。' };
   if (name.length > 120) return { ok: false, error: '监控项名称不能超过 120 个字符。' };
@@ -426,6 +550,12 @@ function validateItemDraft(raw) {
   let subscriptionUrl = '';
   let subscriptionUserAgent = '';
   let trafficRemindPercents = '';
+  let aiProvider = '';
+  let aiApiKey = '';
+  let aiBalanceRemindThresholds = '';
+  let aiQuotaRemindPercents = '';
+  let aiQuotaAlertWindows = [];
+
   if (kind === 'subscription') {
     const rawSubUrl = typeof raw.subscriptionUrl === 'string' ? raw.subscriptionUrl.trim() : '';
     if (rawSubUrl) {
@@ -457,6 +587,69 @@ function validateItemDraft(raw) {
       if (nums.length > 0) {
         trafficRemindPercents = [...new Set(nums)].sort((a, b) => a - b).join(',');
       }
+    }
+  } else if (kind === 'ai') {
+    const rawProvider = typeof raw.aiProvider === 'string' ? raw.aiProvider.trim() : '';
+    if (!Object.hasOwn(AI_PROVIDERS, rawProvider)) {
+      return { ok: false, error: '请选择有效的 AI 平台（DeepSeek 或 OpenCode Go）。' };
+    }
+    aiProvider = rawProvider;
+
+    const rawKey = typeof raw.aiApiKey === 'string' ? raw.aiApiKey.trim() : '';
+    if (rawKey) {
+      if (rawKey.length > 512) return { ok: false, error: 'API Key 长度不能超过 512 个字符。' };
+      if (/[\r\n]/.test(rawKey)) return { ok: false, error: 'API Key 不能包含换行符。' };
+      aiApiKey = rawKey;
+    } else if (!(raw.id && raw.hasAiApiKey)) {
+      return { ok: false, error: '请输入有效的 API Key。' };
+    }
+
+    const rawBal = typeof raw.aiBalanceRemindThresholds === 'string' ? raw.aiBalanceRemindThresholds.trim() : '';
+    if (rawBal) {
+      const tokens = rawBal.split(/[\s,，、;；¥$]+/).filter(Boolean);
+      const nums = [];
+      for (const token of tokens) {
+        if (!/^\d+(?:\.\d{1,4})?$/.test(token)) {
+          return { ok: false, error: '低余额预警阈值格式无效，请输入逗号分隔的非负数字（如 10,5,1）。' };
+        }
+        const val = Number.parseFloat(token);
+        if (!Number.isFinite(val) || val < 0 || val > 1_000_000) {
+          return { ok: false, error: '低余额预警阈值格式无效，请输入逗号分隔的非负数字（如 10,5,1）。' };
+        }
+        nums.push(Math.round(val * 10_000) / 10_000);
+      }
+      if (nums.length > 0) {
+        aiBalanceRemindThresholds = [...new Set(nums)].sort((a, b) => b - a).join(',');
+      }
+    }
+
+    const rawQuota = typeof raw.aiQuotaRemindPercents === 'string' ? raw.aiQuotaRemindPercents.trim() : '';
+    if (rawQuota) {
+      const tokens = rawQuota.split(/[\s,，、;；%]+/).filter(Boolean);
+      const nums = [];
+      for (const token of tokens) {
+        if (!/^\d+$/.test(token)) {
+          return { ok: false, error: '配额预警阈值格式无效，请输入逗号分隔的 1–100 整数百分比（如 80,90,95）。' };
+        }
+        const val = Number.parseInt(token, 10);
+        if (!Number.isFinite(val) || val < 1 || val > 100) {
+          return { ok: false, error: '配额预警阈值格式无效，请输入逗号分隔的 1–100 整数百分比（如 80,90,95）。' };
+        }
+        nums.push(val);
+      }
+      if (nums.length > 0) {
+        aiQuotaRemindPercents = [...new Set(nums)].sort((a, b) => a - b).join(',');
+      }
+    }
+
+    if (Array.isArray(raw.aiQuotaAlertWindows)) {
+      const seenWin = new Set();
+      for (const entry of raw.aiQuotaAlertWindows) {
+        if (typeof entry === 'string' && AI_QUOTA_WINDOW_ORDER.includes(entry.trim())) {
+          seenWin.add(entry.trim());
+        }
+      }
+      aiQuotaAlertWindows = AI_QUOTA_WINDOW_ORDER.filter(w => seenWin.has(w));
     }
   }
 
@@ -557,6 +750,29 @@ function validateItemDraft(raw) {
         consecutiveFailures: 0,
       };
     }
+  } else if (kind === 'ai') {
+    payload.aiProvider = aiProvider;
+    if (aiApiKey) payload.aiApiKey = aiApiKey;
+    payload.aiBalanceRemindThresholds = aiBalanceRemindThresholds;
+    payload.aiQuotaRemindPercents = aiQuotaRemindPercents;
+    payload.aiQuotaAlertWindows = aiQuotaAlertWindows;
+    if (isObject(raw.parsedAi)) {
+      payload.ai = {
+        provider: raw.parsedAi.provider || aiProvider,
+        mode: raw.parsedAi.mode || AI_PROVIDERS[aiProvider]?.mode || 'balance',
+        isAvailable: raw.parsedAi.isAvailable ?? null,
+        currency: raw.parsedAi.currency || 'CNY',
+        totalBalance: raw.parsedAi.totalBalance ?? null,
+        grantedBalance: raw.parsedAi.grantedBalance ?? null,
+        toppedUpBalance: raw.parsedAi.toppedUpBalance ?? null,
+        balances: Array.isArray(raw.parsedAi.balances) ? raw.parsedAi.balances : [],
+        windows: raw.parsedAi.windows || null,
+        lastSyncAt: new Date().toISOString(),
+        lastSyncOk: true,
+        lastSyncError: '',
+        consecutiveFailures: 0,
+      };
+    }
   }
 
   return { ok: true, payload };
@@ -572,6 +788,7 @@ function readMonitorConfig(rawConfig) {
   const root = isObject(rawConfig) ? rawConfig : {};
   const rawDisplay = isObject(root.display) ? root.display : {};
   const rawSubscription = isObject(root.subscription) ? root.subscription : {};
+  const rawAi = isObject(root.ai) ? root.ai : {};
   const rawNotify = isObject(root.notify) ? root.notify : {};
 
   return {
@@ -596,6 +813,17 @@ function readMonitorConfig(rawConfig) {
           ? rawSubscription.defaultUserAgent.trim()
           : DEFAULT_SUBSCRIPTION_USER_AGENT,
     },
+    ai: {
+      syncIntervalMinutes: clampInt(rawAi.syncIntervalMinutes, 1, 1440, DEFAULT_AI_SYNC_INTERVAL_MINUTES),
+      defaultBalanceRemindThresholds: parseBalanceThresholds(
+        rawAi.defaultBalanceRemindThresholds,
+        DEFAULT_AI_BALANCE_REMIND_THRESHOLDS,
+      ),
+      defaultQuotaRemindPercents: parseQuotaThresholds(
+        rawAi.defaultQuotaRemindPercents,
+        DEFAULT_AI_QUOTA_REMIND_PERCENTS,
+      ),
+    },
     notify: {
       enabled: rawNotify.enabled !== false,
       profile: typeof rawNotify.profile === 'string' ? rawNotify.profile.trim() : '',
@@ -618,7 +846,7 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
   const items = rawList.map((raw, idx) => {
     const item = isObject(raw) ? raw : {};
     const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `item-${idx + 1}`;
-    const kind = item.kind === 'subscription' ? 'subscription' : 'manual';
+    const kind = item.kind === 'subscription' ? 'subscription' : item.kind === 'ai' ? 'ai' : 'manual';
     const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : '未命名项目';
     const cycle = Object.hasOwn(CYCLES, item.cycle) ? item.cycle : 'none';
     const cycleInfo = CYCLES[cycle];
@@ -649,7 +877,7 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
       urgencyRank = 5;
       statusText = '已停用';
     } else if (!parsed) {
-      if (kind === 'subscription' && !expireDate) {
+      if ((kind === 'subscription' || kind === 'ai') && !expireDate) {
         status = 'normal';
         urgencyRank = 3;
         statusText = '待同步';
@@ -739,6 +967,7 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
     invalid: 0,
     disabled: 0,
     subscriptions: items.filter(it => it.kind === 'subscription').length,
+    ai: items.filter(it => it.kind === 'ai').length,
   };
   for (const item of items) {
     if (item.enabled) counts.enabled++;
@@ -802,6 +1031,28 @@ function statusBadgeText(status) {
 
 function countdownParts(item) {
   if (!item.enabled) return { num: '停用', unit: '', compact: '已停用' };
+  if (item.kind === 'ai' && (!item.validDate || item.primaryTrigger === 'ai')) {
+    if (item.ai?.mode === 'balance' && typeof item.ai.totalBalance === 'number') {
+      if (item.ai.isAvailable === false || item.ai.totalBalance <= 0) {
+        return { num: '不足', unit: '余额', compact: '余额不足' };
+      }
+      const fmt = formatCurrencyAmount(item.ai.totalBalance, item.ai.currency);
+      return { num: fmt, unit: '余额', compact: fmt };
+    }
+    if (item.ai?.mode === 'quota' && typeof item.ai.primaryPercent === 'number') {
+      const winLabel = item.ai.primaryWindowLabel || '配额';
+      const primaryWin = item.ai.windows?.[item.ai.primaryWindowKey];
+      if (item.ai.status === 'exhausted' && primaryWin?.rawStatus !== 'ok') {
+        return { num: '限流', unit: winLabel, compact: `${winLabel} 限流` };
+      }
+      const pct = `${Math.round(item.ai.primaryPercent)}%`;
+      return { num: pct, unit: `${winLabel}已用`, compact: item.ai.compactText || `${winLabel} ${pct}` };
+    }
+    if (item.ai?.lastSyncOk === false) {
+      return { num: '异常', unit: '', compact: '同步失败' };
+    }
+    return { num: '待同步', unit: '', compact: '待同步' };
+  }
   if (item.kind === 'subscription' && !item.validDate) {
     if (item.traffic?.total > 0 && item.traffic?.used !== null) {
       const rem = item.traffic.remaining ?? Math.max(0, item.traffic.total - item.traffic.used);
@@ -1773,9 +2024,89 @@ const STAGE_CSS = `
   word-break: break-word;
 }
 
+/* AI Provider Balance & Quota Panels */
+.sm-ai-panel {
+  padding: 11px 13px;
+  border-radius: 13px;
+  background: var(--sm-pill-bg);
+  border: 1px solid var(--sm-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sm-ai-balance-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sm-ai-balance-val {
+  font-size: 18px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--sm-fg);
+}
+.sm-ai-balance-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--sm-muted);
+  font-variant-numeric: tabular-nums;
+}
+.sm-ai-window-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.sm-ai-window-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sm-ai-window-row[data-status="critical"] { --win-tone: var(--sm-danger); }
+.sm-ai-window-row[data-status="warning"] { --win-tone: var(--sm-warning); }
+.sm-ai-window-row[data-status="normal"] { --win-tone: var(--sm-ok); }
+.sm-ai-window-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sm-ai-window-label {
+  font-weight: 600;
+  color: var(--sm-fg);
+}
+.sm-ai-window-reset {
+  font-size: 11px;
+  color: var(--sm-muted);
+  margin-left: 6px;
+  font-weight: 500;
+}
+.sm-ai-window-pct {
+  font-weight: 700;
+  color: var(--win-tone, var(--sm-accent));
+}
+.sm-ai-window-row .sm-console-traffic-bar > i {
+  background: var(--win-tone, var(--sm-accent));
+}
+.sm-provider-pills,
+.sm-window-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
 .sm-kind-switch {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 4px;
   border-radius: 12px;
@@ -2601,12 +2932,14 @@ export function createMonitorFrontend() {
   let consoleBusy = false;
   let consoleCheckBusy = false;
   let consoleSyncBusy = false;
+  let consoleAiSyncBusy = false;
   let consoleParseBusy = false;
   let consoleParsePreview = null;
   let consoleDefaultProfileBusy = false;
   let consoleSummaryBusy = false;
   let confirmDeleteId = null;
   let confirmDeleteTimer = null;
+  let lastSummaryFetchedAt = 0;
 
   function clearConfirmDelete() {
     if (confirmDeleteTimer) {
@@ -2710,6 +3043,28 @@ export function createMonitorFrontend() {
     return getMonitorConfig().subscription.defaultUserAgent;
   }
 
+  function getDefaultAiBalanceThresholds() {
+    if (Array.isArray(backendSummary?.ai?.defaultBalanceRemindThresholds)) {
+      return backendSummary.ai.defaultBalanceRemindThresholds;
+    }
+    return getMonitorConfig().ai.defaultBalanceRemindThresholds;
+  }
+
+  function getDefaultAiQuotaPercents() {
+    if (Array.isArray(backendSummary?.ai?.defaultQuotaRemindPercents)) {
+      return backendSummary.ai.defaultQuotaRemindPercents;
+    }
+    return getMonitorConfig().ai.defaultQuotaRemindPercents;
+  }
+
+  function getAiSyncIntervalMinutes() {
+    const srvVal = backendSummary?.ai?.syncIntervalMinutes;
+    if (typeof srvVal === 'number' && Number.isFinite(srvVal) && srvVal > 0) {
+      return srvVal;
+    }
+    return getMonitorConfig().ai.syncIntervalMinutes || DEFAULT_AI_SYNC_INTERVAL_MINUTES;
+  }
+
   function getNotifyState() {
     const cfgNotify = getMonitorConfig().notify;
     const srv = backendSummary?.notify;
@@ -2776,12 +3131,13 @@ export function createMonitorFrontend() {
 
   function emptyDraft(item = null) {
     if (item) {
+      const kind = item.kind === 'subscription' ? 'subscription' : item.kind === 'ai' ? 'ai' : 'manual';
       return {
         id: item.id,
-        kind: item.kind === 'subscription' ? 'subscription' : 'manual',
+        kind,
         name: item.name || '',
         expireDate: item.expireDate || '',
-        cycle: item.cycle || 'monthly',
+        cycle: item.cycle || (kind === 'ai' ? 'none' : 'monthly'),
         price: item.price || '',
         remindDays: typeof item.remindDaysRaw === 'string' ? item.remindDaysRaw : '',
         trafficRemindPercents:
@@ -2791,6 +3147,22 @@ export function createMonitorFrontend() {
         subscriptionUrlMasked: item.subscriptionUrlMasked || '',
         subscriptionUserAgent: item.subscriptionUserAgent || '',
         parsedSubscription: null,
+        aiProvider:
+          typeof item.aiProvider === 'string' && Object.hasOwn(AI_PROVIDERS, item.aiProvider)
+            ? item.aiProvider
+            : 'deepseek',
+        aiApiKey: '',
+        hasAiApiKey: Boolean(item.hasAiApiKey),
+        aiApiKeyMasked: item.aiApiKeyMasked || '',
+        aiBalanceRemindThresholds:
+          typeof item.aiBalanceRemindThresholdsRaw === 'string' ? item.aiBalanceRemindThresholdsRaw : '',
+        aiQuotaRemindPercents:
+          typeof item.aiQuotaRemindPercentsRaw === 'string' ? item.aiQuotaRemindPercentsRaw : '',
+        aiQuotaAlertWindows:
+          item.usesDefaultAiQuotaAlertWindows === false && Array.isArray(item.aiQuotaAlertWindows)
+            ? [...item.aiQuotaAlertWindows]
+            : [],
+        parsedAi: null,
         notifyProfiles: Array.isArray(item.notifyProfiles) ? [...item.notifyProfiles] : [],
         renewUrl: item.renewUrl || '',
         note: item.note || '',
@@ -2811,6 +3183,14 @@ export function createMonitorFrontend() {
       subscriptionUrlMasked: '',
       subscriptionUserAgent: '',
       parsedSubscription: null,
+      aiProvider: 'deepseek',
+      aiApiKey: '',
+      hasAiApiKey: false,
+      aiApiKeyMasked: '',
+      aiBalanceRemindThresholds: '',
+      aiQuotaRemindPercents: '',
+      aiQuotaAlertWindows: [],
+      parsedAi: null,
       notifyProfiles: [],
       renewUrl: '',
       note: '',
@@ -3284,6 +3664,7 @@ export function createMonitorFrontend() {
   function applySummaryResponse(data) {
     if (data && data.ok && Array.isArray(data.items)) {
       backendSummary = data;
+      lastSummaryFetchedAt = Date.now();
       return true;
     }
     return false;
@@ -3625,6 +4006,119 @@ export function createMonitorFrontend() {
     }
   }
 
+  async function syncAi(id = '') {
+    if (id ? syncingId || consoleAiSyncBusy : consoleAiSyncBusy) return;
+    if (!currentCtx?.backend?.request) {
+      currentCtx?.toast?.('当前环境未连接监控后端服务', 'error');
+      return;
+    }
+    if (id) syncingId = id;
+    else consoleAiSyncBusy = true;
+    renderStageOnlyIfOpen();
+    if (consoleOpen) renderConsole({ preserveEditor: true });
+
+    try {
+      const response = await currentCtx.backend.request('ai/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(id ? { id } : {}),
+        ...(abortController ? { signal: abortController.signal } : {}),
+      });
+      if (!active) return;
+      const data = await response.json().catch(() => null);
+      if (data?.summary) applySummaryResponse(data.summary);
+      const tone = data?.tone || (response.ok && data?.ok ? 'success' : 'error');
+      const message =
+        data?.message || data?.error || (response.ok ? 'AI 监控同步完成' : `AI 同步失败（HTTP ${response.status}）`);
+      currentCtx.toast?.(message, tone);
+      render();
+    } catch (error) {
+      if (active) {
+        currentCtx.toast?.(error instanceof Error ? error.message : 'AI 监控同步失败', 'error');
+      }
+    } finally {
+      if (id) syncingId = null;
+      else consoleAiSyncBusy = false;
+      if (active) {
+        renderStageOnlyIfOpen();
+        if (consoleOpen) renderConsole({ preserveEditor: true });
+      }
+    }
+  }
+
+  async function parseAiDraft(draft) {
+    if (consoleParseBusy || !draft) return;
+    const provider = typeof draft.aiProvider === 'string' ? draft.aiProvider.trim() : '';
+    const spec = Object.hasOwn(AI_PROVIDERS, provider) ? AI_PROVIDERS[provider] : null;
+    if (!spec) {
+      consoleParsePreview = { tone: 'warn', lines: ['请选择有效的 AI 平台。'] };
+      renderConsole({ preserveEditor: false });
+      return;
+    }
+    const rawKey = typeof draft.aiApiKey === 'string' ? draft.aiApiKey.trim() : '';
+    if (!rawKey && !(draft.id && draft.hasAiApiKey)) {
+      consoleParsePreview = { tone: 'warn', lines: [`请先输入 ${spec.label} API Key，再点击读取。`] };
+      renderConsole({ preserveEditor: false });
+      return;
+    }
+    if (!currentCtx?.backend?.request) {
+      consoleParsePreview = { tone: 'warn', lines: ['当前环境未连接监控后端服务。'] };
+      renderConsole({ preserveEditor: false });
+      return;
+    }
+
+    consoleParseBusy = true;
+    consoleParsePreview = null;
+    consoleError = '';
+    renderConsole({ preserveEditor: false });
+
+    try {
+      const response = await currentCtx.backend.request('ai/parse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          provider: spec.id,
+          ...(rawKey ? { apiKey: rawKey } : { itemId: draft.id }),
+        }),
+        ...(abortController ? { signal: abortController.signal } : {}),
+      });
+      if (!active) return;
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok || !data?.parsed) {
+        const err = data?.error || `读取 ${spec.label} 状态失败（HTTP ${response.status}）`;
+        consoleParsePreview = { tone: 'warn', lines: [err] };
+        return;
+      }
+
+      const parsed = data.parsed;
+      draft.parsedAi = parsed;
+      if (!draft.name.trim() && parsed.defaultName) {
+        draft.name = parsed.defaultName;
+      }
+      if (!draft.renewUrl.trim() && parsed.consoleUrl) {
+        draft.renewUrl = parsed.consoleUrl;
+      }
+
+      const lines = Array.isArray(parsed.summaryLines) && parsed.summaryLines.length > 0
+        ? [...parsed.summaryLines]
+        : [data.message || `${spec.label} 账号状态读取成功`];
+      consoleParsePreview = { tone: 'ok', lines };
+      currentCtx.toast?.(data.message || `${spec.label} 状态读取成功`, 'success');
+    } catch (error) {
+      if (active) {
+        consoleParsePreview = {
+          tone: 'warn',
+          lines: [error instanceof Error ? error.message : '读取 AI 账号状态失败'],
+        };
+      }
+    } finally {
+      consoleParseBusy = false;
+      if (active && consoleOpen) {
+        renderConsole({ preserveEditor: false });
+      }
+    }
+  }
+
   async function triggerCheckNow() {
     if (consoleCheckBusy) return;
     if (!currentCtx?.backend?.request) {
@@ -3775,10 +4269,13 @@ export function createMonitorFrontend() {
               s.label,
               s.lead.id,
               s.lead.kind || 'manual',
+              s.lead.aiProvider || '',
               s.lead.status,
               s.lead.cycleLabel,
               countdownParts(s.lead).compact,
               s.lead.traffic?.usedPercent ?? null,
+              s.lead.ai?.compactText || '',
+              s.lead.ai?.status || '',
               Math.round(clamp(s.lead.progress, 0.06, 1) * 100),
               s.items.length,
             ]),
@@ -3908,9 +4405,13 @@ export function createMonitorFrontend() {
       pill.textContent =
         slot.kind === 'stack'
           ? `${slot.items.length} 项`
-          : lead.kind === 'subscription'
-            ? '订阅'
-            : lead.cycleLabel;
+          : lead.kind === 'ai'
+            ? lead.aiProvider === 'opencode-go'
+              ? 'OpenCode'
+              : 'DeepSeek'
+            : lead.kind === 'subscription'
+              ? '订阅'
+              : lead.cycleLabel;
       top.append(pill);
 
       const mid = doc.createElement('div');
@@ -3964,6 +4465,125 @@ export function createMonitorFrontend() {
     });
   }
 
+  function buildAiDetailPanel(doc, item) {
+    const ai = item.ai;
+    if (!ai || (ai.mode !== 'balance' && ai.mode !== 'quota')) return null;
+
+    const panel = doc.createElement('div');
+    panel.className = 'sm-ai-panel';
+
+    if (ai.mode === 'balance') {
+      if (typeof ai.totalBalance !== 'number') return null;
+      const topRow = doc.createElement('div');
+      topRow.className = 'sm-ai-balance-row';
+
+      const balVal = doc.createElement('span');
+      balVal.className = 'sm-ai-balance-val';
+      balVal.textContent = formatCurrencyAmount(ai.totalBalance, ai.currency);
+
+      const availBadge = doc.createElement('span');
+      availBadge.className = 'sm-traffic-rem';
+      availBadge.textContent =
+        ai.isAvailable === false || ai.totalBalance <= 0
+          ? '余额不足'
+          : ai.status === 'critical' || ai.status === 'warning'
+            ? '低余额预警'
+            : '余额可用';
+      topRow.append(balVal, availBadge);
+      panel.append(topRow);
+
+      const metaRow = doc.createElement('div');
+      metaRow.className = 'sm-ai-balance-meta';
+      const detailParts = [];
+      if (typeof ai.toppedUpBalance === 'number') {
+        detailParts.push(`充值 ${formatCurrencyAmount(ai.toppedUpBalance, ai.currency)}`);
+      }
+      if (typeof ai.grantedBalance === 'number') {
+        detailParts.push(`赠金 ${formatCurrencyAmount(ai.grantedBalance, ai.currency)}`);
+      }
+      if (Array.isArray(ai.balances) && ai.balances.length > 1) {
+        const extra = ai.balances
+          .filter(b => b.currency !== ai.currency)
+          .map(b => `${b.currency} ${formatCurrencyAmount(b.totalBalance, b.currency)}`)
+          .join(' · ');
+        if (extra) detailParts.push(extra);
+      }
+      const leftSpan = doc.createElement('span');
+      leftSpan.textContent = detailParts.join(' · ') || item.aiProviderLabel || 'DeepSeek';
+      const rightSpan = doc.createElement('span');
+      const syncShort = formatDateTimeShort(ai.lastSyncAt);
+      rightSpan.textContent = syncShort ? `同步于 ${syncShort}` : '尚未同步';
+      metaRow.append(leftSpan, rightSpan);
+      panel.append(metaRow);
+      return panel;
+    }
+
+    if (!ai.windows || Object.keys(ai.windows).length === 0) return null;
+    const list = doc.createElement('div');
+    list.className = 'sm-ai-window-list';
+
+    for (const winKey of AI_QUOTA_WINDOW_ORDER) {
+      const w = ai.windows[winKey];
+      if (!w) continue;
+      const row = doc.createElement('div');
+      row.className = 'sm-ai-window-row';
+      row.dataset.status =
+        w.status === 'exhausted' || w.status === 'critical'
+          ? 'critical'
+          : w.status === 'warning'
+            ? 'warning'
+            : 'normal';
+
+      const head = doc.createElement('div');
+      head.className = 'sm-ai-window-head';
+
+      const left = doc.createElement('span');
+      left.className = 'sm-ai-window-label';
+      left.append(doc.createTextNode(`${w.label || AI_QUOTA_WINDOW_LABELS[winKey] || winKey}窗口`));
+      if (w.resetText || w.resetCompact) {
+        const resetSpan = doc.createElement('span');
+        resetSpan.className = 'sm-ai-window-reset';
+        resetSpan.textContent = w.resetText || w.resetCompact;
+        left.append(resetSpan);
+      }
+
+      const right = doc.createElement('span');
+      right.className = 'sm-ai-window-pct';
+      right.textContent =
+        w.rawStatus && w.rawStatus !== 'ok'
+          ? `${Math.round(w.percent)}% · 限流`
+          : `${Math.round(w.percent)}%`;
+
+      head.append(left, right);
+
+      const bar = doc.createElement('div');
+      bar.className = 'sm-console-traffic-bar';
+      const fill = doc.createElement('i');
+      fill.style.width = `${Math.round(clamp(w.percent, 0, 100))}%`;
+      bar.append(fill);
+
+      row.append(head, bar);
+      list.append(row);
+    }
+
+    panel.append(list);
+
+    const footMeta = doc.createElement('div');
+    footMeta.className = 'sm-ai-balance-meta';
+    const leftNote = doc.createElement('span');
+    const winLabels = (item.aiQuotaAlertWindows || DEFAULT_AI_QUOTA_ALERT_WINDOWS)
+      .map(k => AI_QUOTA_WINDOW_LABELS[k] || k)
+      .join(' / ');
+    leftNote.textContent = `告警窗口：${winLabels}`;
+    const rightNote = doc.createElement('span');
+    const syncShort = formatDateTimeShort(ai.lastSyncAt);
+    rightNote.textContent = syncShort ? `同步于 ${syncShort}` : '尚未同步';
+    footMeta.append(leftNote, rightNote);
+    panel.append(footMeta);
+
+    return panel;
+  }
+
   function renderStageCard(slots, evaluated) {
     if (!stageCardEl) return;
     const doc = stageCardEl.ownerDocument;
@@ -4010,6 +4630,11 @@ export function createMonitorFrontend() {
         const kindPill = doc.createElement('span');
         kindPill.className = 'sm-pill';
         kindPill.textContent = '节点订阅';
+        badges.append(kindPill);
+      } else if (activeItem.kind === 'ai') {
+        const kindPill = doc.createElement('span');
+        kindPill.className = 'sm-pill';
+        kindPill.textContent = `AI · ${activeItem.aiProviderLabel || activeItem.aiProvider}`;
         badges.append(kindPill);
       }
       const cyclePill = doc.createElement('span');
@@ -4109,8 +4734,14 @@ export function createMonitorFrontend() {
         rName.textContent = item.name;
         const rSub = doc.createElement('div');
         rSub.className = 'sm-overview-sub';
-        const datePart = item.expireDate || (item.subscription?.neverExpires ? '长期有效' : '未设日期');
-        rSub.textContent = [datePart, item.traffic?.compactText, item.cycleLabel, item.price]
+        const datePart =
+          item.expireDate ||
+          (item.subscription?.neverExpires
+            ? '长期有效'
+            : item.kind === 'ai'
+              ? item.aiProviderLabel || 'AI 订阅'
+              : '未设日期');
+        rSub.textContent = [datePart, item.traffic?.compactText || item.ai?.compactText, item.cycleLabel, item.price]
           .filter(Boolean)
           .join(' · ');
         left.append(rName, rSub);
@@ -4226,6 +4857,8 @@ export function createMonitorFrontend() {
     const subLeft = doc.createElement('span');
     if (activeItem.primaryTrigger === 'traffic' || (!activeItem.validDate && activeItem.traffic)) {
       subLeft.textContent = activeItem.traffic?.text || '流量使用进度';
+    } else if (activeItem.primaryTrigger === 'ai' || (!activeItem.validDate && activeItem.kind === 'ai')) {
+      subLeft.textContent = activeItem.ai?.text || `${activeItem.aiProviderLabel || 'AI'} 状态`;
     } else if (!activeItem.validDate && activeItem.kind === 'subscription') {
       subLeft.textContent = activeItem.subscription?.neverExpires ? '不限时套餐' : '订阅状态';
     } else {
@@ -4302,6 +4935,18 @@ export function createMonitorFrontend() {
       body.append(warnEl);
     }
 
+    if (activeItem.kind === 'ai') {
+      const aiPanel = buildAiDetailPanel(doc, activeItem);
+      if (aiPanel) body.append(aiPanel);
+      if (activeItem.ai?.lastSyncOk === false) {
+        const warnEl = doc.createElement('div');
+        warnEl.className = 'sm-sync-warn';
+        const fails = activeItem.ai.consecutiveFailures || 1;
+        warnEl.textContent = `最近同步失败（连续 ${fails} 次）：${activeItem.ai.lastSyncError || '请求失败'}`;
+        body.append(warnEl);
+      }
+    }
+
     // Metadata Grid
     const notifyState = getNotifyState();
     const chDesc = describeItemChannels(activeItem, notifyState);
@@ -4309,7 +4954,13 @@ export function createMonitorFrontend() {
     grid.className = 'sm-meta-grid';
     const expireDisplay =
       activeItem.expireDate ||
-      (activeItem.kind === 'subscription' && activeItem.subscription?.neverExpires ? '长期有效（不限时）' : '未设置');
+      (activeItem.kind === 'subscription' && activeItem.subscription?.neverExpires
+        ? '长期有效（不限时）'
+        : '未设置');
+    const aiThresholdDisplay =
+      activeItem.aiMode === 'quota'
+        ? `${(activeItem.aiQuotaRemindPercents || DEFAULT_AI_QUOTA_REMIND_PERCENTS).join('%, ')}%`
+        : `${(activeItem.aiBalanceRemindThresholds || DEFAULT_AI_BALANCE_REMIND_THRESHOLDS).join(', ')}`;
     const cells = [
       ['到期日期', expireDisplay, false, false],
       ['续费周期', activeItem.cycleLabel, false, false],
@@ -4319,6 +4970,13 @@ export function createMonitorFrontend() {
         ? [
             ['流量预警', `${(activeItem.trafficRemindPercents || DEFAULT_TRAFFIC_REMIND_PERCENTS).join('%, ')}%`, false, false],
             ['订阅来源', activeItem.subscriptionHost || '已配置', false, false],
+          ]
+        : []),
+      ...(activeItem.kind === 'ai'
+        ? [
+            ['AI 平台', activeItem.aiProviderLabel || activeItem.aiProvider, false, false],
+            ['API Key', activeItem.aiApiKeyMasked || '已配置', false, false],
+            [activeItem.aiMode === 'quota' ? '配额预警' : '低余额预警', aiThresholdDisplay, false, false],
           ]
         : []),
       ['通知渠道', chDesc.text, true, chDesc.missing],
@@ -4362,6 +5020,17 @@ export function createMonitorFrontend() {
         void syncSubscription(activeItem.id);
       });
       btnGroup.append(syncBtn);
+    } else if (activeItem.kind === 'ai' && activeItem.hasAiApiKey) {
+      const syncBtn = doc.createElement('button');
+      syncBtn.type = 'button';
+      syncBtn.className = 'sm-btn';
+      const isSyncing = syncingId === activeItem.id || consoleAiSyncBusy;
+      syncBtn.disabled = Boolean(syncingId) || consoleAiSyncBusy;
+      syncBtn.textContent = isSyncing ? '同步中…' : '立即同步';
+      syncBtn.addEventListener('click', () => {
+        void syncAi(activeItem.id);
+      });
+      btnGroup.append(syncBtn);
     }
 
     if (activeItem.renewUrl) {
@@ -4370,7 +5039,7 @@ export function createMonitorFrontend() {
       link.href = activeItem.renewUrl;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
-      link.textContent = '前往续费 ↗';
+      link.textContent = activeItem.kind === 'ai' ? '前往控制台 ↗' : '前往续费 ↗';
       btnGroup.append(link);
     }
 
@@ -4454,6 +5123,18 @@ export function createMonitorFrontend() {
           void syncSubscription('');
         });
         actions.append(syncAllBtn);
+      }
+
+      if (evaluated.counts.ai > 0) {
+        const syncAiBtn = doc.createElement('button');
+        syncAiBtn.type = 'button';
+        syncAiBtn.className = 'sm-icon-btn';
+        syncAiBtn.textContent = consoleAiSyncBusy ? '同步中…' : '同步 AI';
+        syncAiBtn.disabled = consoleAiSyncBusy || Boolean(syncingId) || consoleBusy;
+        syncAiBtn.addEventListener('click', () => {
+          void syncAi('');
+        });
+        actions.append(syncAiBtn);
       }
     }
 
@@ -4713,7 +5394,12 @@ export function createMonitorFrontend() {
       if (!matchesStatusFilter(item, consoleFilterStatus)) return false;
       if (query) {
         const chQuery = Array.isArray(item.notifyProfiles) ? item.notifyProfiles.join(' ') : '';
-        const kindQuery = item.kind === 'subscription' ? `节点订阅 ${item.subscriptionHost || ''}` : '';
+        const kindQuery =
+          item.kind === 'subscription'
+            ? `节点订阅 ${item.subscriptionHost || ''}`
+            : item.kind === 'ai'
+              ? `AI 订阅 ${item.aiProviderLabel || ''} ${item.aiProvider || ''} ${item.ai?.currency || ''}`
+              : '';
         const hay = `${item.name}\n${item.price}\n${item.note}\n${item.cycleLabel}\n${chQuery}\n${kindQuery}`.toLowerCase();
         if (!hay.includes(query)) return false;
       }
@@ -4785,6 +5471,11 @@ export function createMonitorFrontend() {
         kindPill.className = 'sm-pill';
         kindPill.textContent = item.subscriptionHost ? `订阅 · ${item.subscriptionHost}` : '节点订阅';
         titleRow.append(kindPill);
+      } else if (item.kind === 'ai') {
+        const kindPill = doc.createElement('span');
+        kindPill.className = 'sm-pill';
+        kindPill.textContent = `AI · ${item.aiProviderLabel || item.aiProvider}`;
+        titleRow.append(kindPill);
       }
 
       const countdown = doc.createElement('span');
@@ -4810,6 +5501,22 @@ export function createMonitorFrontend() {
                 : `流量预警：${(item.trafficRemindPercents || []).join('%, ')}%`,
               warn: false,
             }
+          : null,
+        item.kind === 'ai'
+          ? {
+              text:
+                item.aiMode === 'quota'
+                  ? item.usesDefaultAiQuotaPercents
+                    ? '配额预警：默认'
+                    : `配额预警：${(item.aiQuotaRemindPercents || []).join('%, ')}%`
+                  : item.usesDefaultAiBalanceThresholds
+                    ? '低余额预警：默认'
+                    : `低余额预警：${(item.aiBalanceRemindThresholds || []).join(', ')}`,
+              warn: false,
+            }
+          : null,
+        item.kind === 'ai' && item.aiApiKeyMasked
+          ? { text: `Key：${item.aiApiKeyMasked}`, warn: false }
           : null,
         { text: `渠道：${chDesc.text}`, warn: chDesc.missing },
       ].filter(Boolean);
@@ -4860,6 +5567,18 @@ export function createMonitorFrontend() {
         card.append(syncErr);
       }
 
+      if (item.kind === 'ai') {
+        const aiPanel = buildAiDetailPanel(doc, item);
+        if (aiPanel) card.append(aiPanel);
+        if (item.ai?.lastSyncOk === false) {
+          const syncErr = doc.createElement('div');
+          syncErr.className = 'sm-console-sync-err';
+          const fails = item.ai.consecutiveFailures || 1;
+          syncErr.textContent = `最近同步失败（连续 ${fails} 次）：${item.ai.lastSyncError || '请求失败'}`;
+          card.append(syncErr);
+        }
+      }
+
       if (item.note) {
         const noteEl = doc.createElement('div');
         noteEl.className = 'sm-console-item-note';
@@ -4880,6 +5599,16 @@ export function createMonitorFrontend() {
           void syncSubscription(item.id);
         });
         actions.append(syncBtn);
+      } else if (item.kind === 'ai' && item.hasAiApiKey) {
+        const syncBtn = doc.createElement('button');
+        syncBtn.type = 'button';
+        syncBtn.className = 'sm-btn sm-btn-sm';
+        syncBtn.textContent = syncingId === item.id ? '同步中…' : '立即同步';
+        syncBtn.disabled = Boolean(syncingId) || consoleAiSyncBusy || consoleBusy;
+        syncBtn.addEventListener('click', () => {
+          void syncAi(item.id);
+        });
+        actions.append(syncBtn);
       }
 
       if (item.renewUrl) {
@@ -4888,7 +5617,7 @@ export function createMonitorFrontend() {
         link.href = item.renewUrl;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        link.textContent = '前往续费 ↗';
+        link.textContent = item.kind === 'ai' ? '前往控制台 ↗' : '前往续费 ↗';
         actions.append(link);
       }
 
@@ -5113,7 +5842,12 @@ export function createMonitorFrontend() {
     kindSwitch.setAttribute('role', 'tablist');
     kindSwitch.setAttribute('aria-label', '监控类型');
     const isSub = draft.kind === 'subscription';
-    for (const [kindVal, kindLabel] of [['manual', '手动到期'], ['subscription', '机场 / 节点订阅']]) {
+    const isAi = draft.kind === 'ai';
+    for (const [kindVal, kindLabel] of [
+      ['manual', '手动到期'],
+      ['subscription', '机场 / 节点订阅'],
+      ['ai', 'AI 订阅'],
+    ]) {
       const kBtn = doc.createElement('button');
       kBtn.type = 'button';
       kBtn.className = `sm-kind-btn${(draft.kind || 'manual') === kindVal ? ' is-active' : ''}`;
@@ -5124,6 +5858,9 @@ export function createMonitorFrontend() {
       kBtn.addEventListener('click', () => {
         if ((draft.kind || 'manual') === kindVal) return;
         draft.kind = kindVal;
+        if (kindVal === 'ai' && !isEdit && draft.cycle === 'monthly') {
+          draft.cycle = 'none';
+        }
         consoleError = '';
         consoleParsePreview = null;
         renderConsole({ preserveEditor: false });
@@ -5210,6 +5947,98 @@ export function createMonitorFrontend() {
       grid.append(subUrlField.wrap);
     }
 
+    if (isAi) {
+      const currentProviderId = Object.hasOwn(AI_PROVIDERS, draft.aiProvider) ? draft.aiProvider : 'deepseek';
+      draft.aiProvider = currentProviderId;
+      const providerSpec = AI_PROVIDERS[currentProviderId];
+
+      const providerField = makeField('AI 平台', {
+        required: true,
+        full: true,
+        hint: providerSpec.description,
+      });
+      const providerPills = doc.createElement('div');
+      providerPills.className = 'sm-provider-pills';
+      for (const spec of Object.values(AI_PROVIDERS)) {
+        const isSelected = currentProviderId === spec.id;
+        const pBtn = doc.createElement('button');
+        pBtn.type = 'button';
+        pBtn.className = `sm-channel-pill${isSelected ? ' is-selected' : ''}`;
+        pBtn.setAttribute('aria-pressed', String(isSelected));
+        pBtn.disabled = consoleBusy || consoleParseBusy;
+
+        const nameSpan = doc.createElement('span');
+        nameSpan.textContent = spec.label;
+        const modeSpan = doc.createElement('span');
+        modeSpan.className = 'sm-channel-pill-sub';
+        modeSpan.textContent = spec.modeTag;
+        pBtn.append(nameSpan, modeSpan);
+
+        pBtn.addEventListener('click', () => {
+          if (draft.aiProvider === spec.id) return;
+          draft.aiProvider = spec.id;
+          draft.parsedAi = null;
+          consoleParsePreview = null;
+          consoleError = '';
+          renderConsole({ preserveEditor: false });
+        });
+        providerPills.append(pBtn);
+      }
+      providerField.wrap.append(providerPills);
+      providerField.attachHint();
+      grid.append(providerField.wrap);
+
+      const keyHint =
+        draft.id && draft.hasAiApiKey
+          ? `已保存 API Key（${draft.aiApiKeyMasked || '已隐藏'}）；留空则沿用原 Key，填写新 Key 将覆盖。`
+          : 'API Key 仅保存在服务端私有存储中，不会在首页接口或通知消息中明文输出。';
+      const keyField = makeField('API Key', {
+        required: !(draft.id && draft.hasAiApiKey),
+        full: true,
+        hint: keyHint,
+      });
+      const keyRow = doc.createElement('div');
+      keyRow.className = 'sm-sub-url-row';
+      const keyInput = doc.createElement('input');
+      keyInput.type = 'password';
+      keyInput.autocomplete = 'off';
+      keyInput.className = 'sm-input';
+      keyInput.name = 'aiApiKey';
+      keyInput.placeholder =
+        draft.id && draft.hasAiApiKey
+          ? '留空保留已保存 API Key，或粘贴新 Key 替换'
+          : providerSpec.keyPlaceholder;
+      keyInput.value = draft.aiApiKey || '';
+      keyInput.addEventListener('input', () => {
+        draft.aiApiKey = keyInput.value;
+        draft.parsedAi = null;
+      });
+      const parseAiBtn = doc.createElement('button');
+      parseAiBtn.type = 'button';
+      parseAiBtn.className = 'sm-btn sm-btn-sm';
+      parseAiBtn.textContent = consoleParseBusy ? '读取中…' : '读取账号信息';
+      parseAiBtn.disabled = consoleParseBusy || consoleBusy;
+      parseAiBtn.addEventListener('click', () => {
+        void parseAiDraft(draft);
+      });
+      keyRow.append(keyInput, parseAiBtn);
+      keyField.wrap.append(keyRow);
+      keyField.attachHint();
+
+      if (consoleParsePreview && Array.isArray(consoleParsePreview.lines) && consoleParsePreview.lines.length > 0) {
+        const previewEl = doc.createElement('div');
+        previewEl.className = 'sm-sub-preview';
+        previewEl.dataset.tone = consoleParsePreview.tone === 'warn' ? 'warn' : 'ok';
+        for (const line of consoleParsePreview.lines) {
+          const span = doc.createElement('span');
+          span.textContent = line;
+          previewEl.append(span);
+        }
+        keyField.wrap.append(previewEl);
+      }
+      grid.append(keyField.wrap);
+    }
+
     // Name (full width)
     const nameField = makeField('名称', { required: true, full: true });
     const nameInput = doc.createElement('input');
@@ -5219,7 +6048,9 @@ export function createMonitorFrontend() {
     nameInput.required = true;
     nameInput.placeholder = isSub
       ? '例如 主力机场 / IEPL 专线（读取订阅后可自动预填）'
-      : '例如 香港 VPS / Claude Pro / 主域名';
+      : isAi
+        ? '例如 DeepSeek 主力账号 / OpenCode Go（读取后可自动预填）'
+        : '例如 香港 VPS / Claude Pro / 主域名';
     nameInput.value = draft.name;
     nameInput.addEventListener('input', () => {
       draft.name = nameInput.value;
@@ -5229,8 +6060,8 @@ export function createMonitorFrontend() {
 
     // Expire Date + quick shift buttons
     const dateField = makeField('到期日期', {
-      required: !isSub,
-      hint: isSub ? '自动同步；按量不限时套餐可留空' : '',
+      required: !isSub && !isAi,
+      hint: isSub ? '自动同步；按量不限时套餐可留空' : isAi ? '可选；按余额/配额监控时可留空' : '',
     });
     const dateRow = doc.createElement('div');
     dateRow.className = 'sm-date-row';
@@ -5238,7 +6069,7 @@ export function createMonitorFrontend() {
     dateInput.type = 'date';
     dateInput.className = 'sm-input';
     dateInput.name = 'expireDate';
-    dateInput.required = !isSub;
+    dateInput.required = !isSub && !isAi;
     dateInput.value = draft.expireDate;
     dateInput.addEventListener('input', () => {
       draft.expireDate = dateInput.value;
@@ -5359,6 +6190,99 @@ export function createMonitorFrontend() {
       grid.append(uaField.wrap);
     }
 
+    if (isAi) {
+      const aiMode = AI_PROVIDERS[draft.aiProvider]?.mode || 'balance';
+      if (aiMode === 'balance') {
+        const defaultBalList = getDefaultAiBalanceThresholds().join(',');
+        const balField = makeField('低余额预警阈值', {
+          full: true,
+          hint: `留空继承全局默认（${defaultBalList}），支持小数，余额低于阈值或耗尽时告警。`,
+        });
+        const balInput = doc.createElement('input');
+        balInput.type = 'text';
+        balInput.className = 'sm-input';
+        balInput.name = 'aiBalanceRemindThresholds';
+        balInput.placeholder = `留空使用全局默认（${defaultBalList}）`;
+        balInput.value = draft.aiBalanceRemindThresholds || '';
+        balInput.addEventListener('input', () => {
+          draft.aiBalanceRemindThresholds = balInput.value;
+        });
+        balField.wrap.append(balInput);
+        balField.attachHint();
+        grid.append(balField.wrap);
+      } else {
+        const defaultQuotaList = getDefaultAiQuotaPercents().join(',');
+        const quotaField = makeField('配额预警阈值（已用 %）', {
+          hint: `留空继承全局默认（${defaultQuotaList}%）`,
+        });
+        const quotaInput = doc.createElement('input');
+        quotaInput.type = 'text';
+        quotaInput.className = 'sm-input';
+        quotaInput.name = 'aiQuotaRemindPercents';
+        quotaInput.placeholder = `留空使用全局默认（${defaultQuotaList}）`;
+        quotaInput.value = draft.aiQuotaRemindPercents || '';
+        quotaInput.addEventListener('input', () => {
+          draft.aiQuotaRemindPercents = quotaInput.value;
+        });
+        quotaField.wrap.append(quotaInput);
+        quotaField.attachHint();
+        grid.append(quotaField.wrap);
+
+        const winField = makeField('配额告警推送窗口', {
+          hint: '未单独勾选时默认仅推送「周 / 月」窗口告警（5小时窗口仍在卡片展示，避免高频提醒）。',
+        });
+        const winPills = doc.createElement('div');
+        winPills.className = 'sm-window-pills';
+        const selectedWins = Array.isArray(draft.aiQuotaAlertWindows) ? draft.aiQuotaAlertWindows : [];
+        const renderWinPills = () => {
+          winPills.replaceChildren();
+          const cur = Array.isArray(draft.aiQuotaAlertWindows) ? draft.aiQuotaAlertWindows : [];
+          const defaultWinBtn = doc.createElement('button');
+          defaultWinBtn.type = 'button';
+          defaultWinBtn.className = `sm-channel-pill${cur.length === 0 ? ' is-selected' : ''}`;
+          defaultWinBtn.setAttribute('aria-pressed', String(cur.length === 0));
+          defaultWinBtn.textContent = '默认（周 / 月）';
+          defaultWinBtn.addEventListener('click', () => {
+            draft.aiQuotaAlertWindows = [];
+            renderWinPills();
+          });
+          winPills.append(defaultWinBtn);
+
+          for (const winKey of AI_QUOTA_WINDOW_ORDER) {
+            const isSel = cur.includes(winKey);
+            const wBtn = doc.createElement('button');
+            wBtn.type = 'button';
+            wBtn.className = `sm-channel-pill${isSel ? ' is-selected' : ''}`;
+            wBtn.setAttribute('aria-pressed', String(isSel));
+            wBtn.textContent = `${AI_QUOTA_WINDOW_LABELS[winKey]}窗口`;
+            wBtn.addEventListener('click', () => {
+              const base = Array.isArray(draft.aiQuotaAlertWindows) && draft.aiQuotaAlertWindows.length > 0
+                ? [...draft.aiQuotaAlertWindows]
+                : [...DEFAULT_AI_QUOTA_ALERT_WINDOWS];
+              if (cur.length === 0) {
+                draft.aiQuotaAlertWindows = base.includes(winKey)
+                  ? base.filter(k => k !== winKey)
+                  : [...base, winKey];
+              } else if (cur.includes(winKey)) {
+                draft.aiQuotaAlertWindows = cur.filter(k => k !== winKey);
+              } else {
+                draft.aiQuotaAlertWindows = AI_QUOTA_WINDOW_ORDER.filter(
+                  k => k === winKey || cur.includes(k),
+                );
+              }
+              renderWinPills();
+            });
+            winPills.append(wBtn);
+          }
+        };
+        void selectedWins;
+        renderWinPills();
+        winField.wrap.append(winPills);
+        winField.attachHint();
+        grid.append(winField.wrap);
+      }
+    }
+
     // Notify Channels Picker (full width)
     const channelField = makeField('通知渠道', {
       full: true,
@@ -5373,7 +6297,7 @@ export function createMonitorFrontend() {
     grid.append(channelField.wrap);
 
     // Renew URL
-    const urlField = makeField('续费链接', { full: true });
+    const urlField = makeField(isAi ? '控制台 / 充值链接' : '续费链接', { full: true });
     const urlInput = doc.createElement('input');
     urlInput.type = 'url';
     urlInput.className = 'sm-input';
@@ -5750,10 +6674,24 @@ export function createMonitorFrontend() {
         }
       });
 
+      const aiRefreshTimer = doc.defaultView?.setInterval?.(() => {
+        if (!active) return;
+        if (doc.visibilityState && doc.visibilityState !== 'visible') return;
+        if (consoleOpen && consoleView === 'editor') return;
+        if ((backendSummary?.counts?.ai || 0) === 0) return;
+        const intervalMs = Math.max(60_000, Math.min(getAiSyncIntervalMinutes(), 10) * 30_000);
+        if (Date.now() - lastSummaryFetchedAt >= intervalMs) {
+          void fetchSummary({ silent: true });
+        }
+      }, 60_000);
+
       cleanups = [
         () => doc.removeEventListener('pointerdown', onDocPointerDown),
         () => doc.removeEventListener('keydown', onKeyDown),
         () => doc.defaultView?.removeEventListener('resize', onResize),
+        () => {
+          if (aiRefreshTimer) doc.defaultView?.clearInterval?.(aiRefreshTimer);
+        },
         () => {
           if (typeof offTheme === 'function') offTheme();
         },
@@ -5839,10 +6777,12 @@ export function createMonitorFrontend() {
       consoleBusy = false;
       consoleCheckBusy = false;
       consoleSyncBusy = false;
+      consoleAiSyncBusy = false;
       consoleParseBusy = false;
       consoleParsePreview = null;
       consoleDefaultProfileBusy = false;
       consoleSummaryBusy = false;
+      lastSummaryFetchedAt = 0;
       currentCtx = null;
     },
   };

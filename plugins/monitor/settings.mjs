@@ -1,6 +1,13 @@
 import {
+  DEFAULT_AI_BALANCE_REMIND_THRESHOLDS,
+  DEFAULT_AI_QUOTA_REMIND_PERCENTS,
+  DEFAULT_AI_SYNC_INTERVAL_MINUTES,
+} from './ai.mjs';
+import {
   DEFAULT_REMIND_DAYS,
   DEFAULT_TRAFFIC_REMIND_PERCENTS,
+  parseBalanceThresholds,
+  parseQuotaThresholds,
   parseRemindDays,
   parseTrafficThresholds,
   safeHttpUrl,
@@ -122,6 +129,47 @@ export const settingsSchema = {
       ],
     },
     {
+      id: 'ai',
+      title: 'AI 订阅监控',
+      description: '配置 DeepSeek（余额型）与 OpenCode Go（多窗口配额型）的后台自动检测频率与默认告警阈值；API Key 仅保存在服务端私有存储中。',
+      fields: [
+        {
+          key: 'ai.syncIntervalMinutes',
+          type: 'number',
+          label: 'AI 自动检测间隔（分钟）',
+          description: '后台每隔多少分钟自动拉取一次 AI 订阅余额或配额使用率，默认每 10 分钟检测一次。',
+          min: 1,
+          max: 1440,
+          step: 1,
+          default: DEFAULT_AI_SYNC_INTERVAL_MINUTES,
+        },
+        {
+          key: 'ai.defaultBalanceRemindThresholds',
+          type: 'text',
+          label: '默认低余额预警阈值',
+          description: '适用于 DeepSeek 等余额型平台，填写逗号分隔的余额数值（如 10,5,1），低于阈值后推送告警。',
+          default: '10,5,1',
+        },
+        {
+          key: 'ai.defaultQuotaRemindPercents',
+          type: 'text',
+          label: '默认配额预警阈值（%）',
+          description: '适用于 OpenCode Go 等配额型平台，填写逗号分隔的已用百分比（如 80,90,95），达到后推送告警。',
+          default: '80,90,95',
+        },
+        {
+          key: 'ai.syncNow',
+          type: 'action',
+          label: '立即同步 AI',
+          buttonLabel: '立即同步全部 AI 监控',
+          busyLabel: '同步中…',
+          actionId: 'sync-ai',
+          backendRoute: 'ai/sync',
+          description: '立刻拉取所有已启用的 AI 订阅最新余额或配额状态。',
+        },
+      ],
+    },
+    {
       id: 'notify',
       title: '到期提醒与通知',
       description: '联动「通知」插件自动推送到期提醒、流量预警与汇总简报。请先在「通知」插件中配置好发送渠道，再到首页「监控台」弹窗中为默认或单个监控项选择接收渠道。',
@@ -207,13 +255,13 @@ export const settingsSchema = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.3.2',
+  version: '1.4.0',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
   workArea: { anchor: 'fullscreen' },
   dynamicWorkArea: true,
-  description: '监控 VPS、机场/节点订阅（自动同步到期时间与流量余量）、域名等服务到期状态，提供独立监控台配置与 macOS 台前调度风格首页卡片并联动通知插件告警。',
+  description: '监控 VPS、机场/节点订阅（自动同步到期时间与流量余量）、AI 订阅（DeepSeek / OpenCode Go 余额与配额）、域名等服务到期状态，提供独立监控台配置与 macOS 台前调度风格首页卡片并联动通知插件告警。',
   settings: settingsSchema,
 };
 
@@ -263,6 +311,19 @@ export function readMonitorConfig(rawConfig) {
     proxyUrl: safeHttpUrl(rawSubscription.proxyUrl),
   };
 
+  const rawAi = isObject(root.ai) ? root.ai : {};
+  const ai = {
+    syncIntervalMinutes: clampInt(rawAi.syncIntervalMinutes, 1, 1440, DEFAULT_AI_SYNC_INTERVAL_MINUTES),
+    defaultBalanceRemindThresholds: parseBalanceThresholds(
+      rawAi.defaultBalanceRemindThresholds,
+      DEFAULT_AI_BALANCE_REMIND_THRESHOLDS,
+    ),
+    defaultQuotaRemindPercents: parseQuotaThresholds(
+      rawAi.defaultQuotaRemindPercents,
+      DEFAULT_AI_QUOTA_REMIND_PERCENTS,
+    ),
+  };
+
   const rawNotify = isObject(root.notify) ? root.notify : {};
   const digestMode = ['off', 'daily', 'weekly'].includes(rawNotify.digestMode)
     ? rawNotify.digestMode
@@ -281,6 +342,7 @@ export function readMonitorConfig(rawConfig) {
   return {
     display,
     subscription,
+    ai,
     notify,
   };
 }

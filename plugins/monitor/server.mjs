@@ -1,13 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
 import {
+  AI_QUOTA_WINDOW_LABELS,
+  AI_QUOTA_WINDOW_ORDER,
+  fetchAiAccountInfo,
+  getAiProviderSpec,
+} from './ai.mjs';
+import {
   NOTIFY_PRESET_LABELS,
   advanceExpireDate,
   collectDueAlerts,
   evaluateMonitorState,
   formatAlertNotification,
   formatBytes,
+  formatCurrencyAmount,
+  formatResetCountdown,
   formatSummaryNotification,
+  normalizeAiSnapshot,
   normalizeMonitorItem,
   normalizeStoredItem,
   normalizeSubscriptionSnapshot,
@@ -321,6 +330,141 @@ function buildParsedPreview(data) {
   };
 }
 
+function applyAiFetchResult(item, fetchResult, nowIso, notifiedMap) {
+  const prevSnap = normalizeAiSnapshot(item.ai);
+  if (fetchResult?.ok && isObject(fetchResult.data)) {
+    const d = fetchResult.data;
+    const nextSnap = normalizeAiSnapshot({
+      provider: d.provider || item.aiProvider,
+      mode: d.mode || prevSnap?.mode || '',
+      isAvailable: d.isAvailable ?? null,
+      currency: d.currency || prevSnap?.currency || 'CNY',
+      totalBalance: d.totalBalance ?? null,
+      grantedBalance: d.grantedBalance ?? null,
+      toppedUpBalance: d.toppedUpBalance ?? null,
+      balances: Array.isArray(d.balances) ? d.balances : [],
+      windows: d.windows || null,
+      lastSyncAt: nowIso,
+      lastSyncOk: true,
+      lastSyncError: '',
+      consecutiveFailures: 0,
+    });
+
+    const nextItem = {
+      ...item,
+      ai: nextSnap,
+      updatedAt: nowIso,
+    };
+
+    if (!nextItem.renewUrl && typeof d.consoleUrl === 'string' && d.consoleUrl) {
+      nextItem.renewUrl = d.consoleUrl;
+    }
+
+    if (isObject(notifiedMap?.[item.id])) {
+      notifiedMap[item.id] = {
+        ...notifiedMap[item.id],
+        syncFailureAlerted: false,
+      };
+    }
+
+    return nextItem;
+  }
+
+  const nextFailures = (prevSnap?.consecutiveFailures || 0) + 1;
+  const errMsg =
+    typeof fetchResult?.error === 'string' && fetchResult.error.trim()
+      ? fetchResult.error.trim().slice(0, 300)
+      : 'AI 状态同步失败';
+  const nextSnap = normalizeAiSnapshot({
+    ...(prevSnap || {}),
+    provider: prevSnap?.provider || item.aiProvider,
+    mode: prevSnap?.mode || getAiProviderSpec(item.aiProvider)?.mode || '',
+    lastSyncAt: nowIso,
+    lastSyncOk: false,
+    lastSyncError: errMsg,
+    consecutiveFailures: nextFailures,
+  });
+
+  return {
+    ...item,
+    ai: nextSnap,
+    updatedAt: nowIso,
+  };
+}
+
+function buildAiParsedPreview(data, nowMs = Date.now()) {
+  const spec = getAiProviderSpec(data.provider);
+  const providerLabel = spec?.label || data.provider;
+  const summaryLines = [];
+
+  if (data.mode === 'balance') {
+    const availText = data.isAvailable === false ? '余额不可用' : '余额可用';
+    summaryLines.push(`平台：${providerLabel}（${availText}）`);
+    const fmt = formatCurrencyAmount(data.totalBalance ?? 0, data.currency || 'CNY');
+    const detail = [];
+    if ((data.toppedUpBalance ?? 0) > 0 || (data.grantedBalance ?? 0) > 0) {
+      detail.push(`充值 ${formatCurrencyAmount(data.toppedUpBalance ?? 0, data.currency || 'CNY')}`);
+      detail.push(`赠金 ${formatCurrencyAmount(data.grantedBalance ?? 0, data.currency || 'CNY')}`);
+    }
+    summaryLines.push(detail.length > 0 ? `总余额：${fmt}（${detail.join(' · ')}）` : `总余额：${fmt}`);
+    if (Array.isArray(data.balances) && data.balances.length > 1) {
+      for (const bal of data.balances) {
+        if (bal.currency === data.currency) continue;
+        summaryLines.push(`其他币种（${bal.currency}）：${formatCurrencyAmount(bal.totalBalance, bal.currency)}`);
+      }
+    }
+    return {
+      provider: data.provider,
+      providerLabel,
+      mode: 'balance',
+      defaultName: data.defaultName || spec?.defaultName || providerLabel,
+      consoleUrl: data.consoleUrl || spec?.consoleUrl || '',
+      isAvailable: data.isAvailable !== false,
+      currency: data.currency || 'CNY',
+      totalBalance: data.totalBalance ?? 0,
+      grantedBalance: data.grantedBalance ?? 0,
+      toppedUpBalance: data.toppedUpBalance ?? 0,
+      balances: Array.isArray(data.balances) ? data.balances : [],
+      windows: null,
+      summaryLines,
+    };
+  }
+
+  summaryLines.push(`平台：${providerLabel}`);
+  const windowsOut = {};
+  for (const winKey of AI_QUOTA_WINDOW_ORDER) {
+    const w = data.windows?.[winKey];
+    if (!w) continue;
+    const label = AI_QUOTA_WINDOW_LABELS[winKey] || winKey;
+    const reset = formatResetCountdown(w.resetsAt, nowMs);
+    windowsOut[winKey] = {
+      ...w,
+      label,
+      resetText: reset.text,
+      resetCompact: reset.compact,
+    };
+    const statusLabel = w.status && w.status !== 'ok' ? ` · ${w.status}` : '';
+    const resetSuffix = reset.text ? `（${reset.text}）` : '';
+    summaryLines.push(`${label}窗口：已用 ${Math.round(w.percent)}%${statusLabel}${resetSuffix}`);
+  }
+
+  return {
+    provider: data.provider,
+    providerLabel,
+    mode: 'quota',
+    defaultName: data.defaultName || spec?.defaultName || providerLabel,
+    consoleUrl: data.consoleUrl || spec?.consoleUrl || '',
+    isAvailable: null,
+    currency: 'CNY',
+    totalBalance: null,
+    grantedBalance: null,
+    toppedUpBalance: null,
+    balances: [],
+    windows: windowsOut,
+    summaryLines,
+  };
+}
+
 export function createMonitorBackend(dependencies = {}) {
   const now = dependencies.now ?? Date.now;
   const notifyTimeoutMs =
@@ -334,6 +478,7 @@ export function createMonitorBackend(dependencies = {}) {
   const isNotifyAvailable = dependencies.isNotifyAvailable ?? defaultNotifier.isAvailable;
   const getNotifyStatus = dependencies.getNotifyStatus;
   const fetchSubscription = dependencies.fetchSubscription ?? fetchSubscriptionInfo;
+  const fetchAiAccount = dependencies.fetchAiAccount ?? fetchAiAccountInfo;
 
   function readNotifyChannelInfo() {
     if (typeof getNotifyStatus === 'function') {
@@ -456,6 +601,11 @@ export function createMonitorBackend(dependencies = {}) {
               defaultTrafficRemindPercents: config.subscription.defaultTrafficRemindPercents,
               defaultUserAgent: config.subscription.defaultUserAgent,
               hasProxy: Boolean(config.subscription.proxyUrl),
+            },
+            ai: {
+              syncIntervalMinutes: config.ai.syncIntervalMinutes,
+              defaultBalanceRemindThresholds: config.ai.defaultBalanceRemindThresholds,
+              defaultQuotaRemindPercents: config.ai.defaultQuotaRemindPercents,
             },
             notify: {
               enabled: config.notify.enabled,
@@ -586,6 +736,100 @@ export function createMonitorBackend(dependencies = {}) {
           };
         }
 
+        async function syncAiItems(storage, config, { itemIds = null, force = false } = {}) {
+          const nowMs = now();
+          const nowIso = new Date(nowMs).toISOString();
+          const intervalMs = (config.ai.syncIntervalMinutes || 10) * 60_000;
+          const toleranceMs = Math.min(15_000, Math.floor(intervalMs * 0.1));
+          const idFilter = Array.isArray(itemIds) && itemIds.length > 0 ? new Set(itemIds) : null;
+
+          const targets = [];
+          for (let i = 0; i < storage.items.length; i++) {
+            const item = storage.items[i];
+            if (item.kind !== 'ai' || !item.aiProvider || !item.aiApiKey) continue;
+            if (idFilter) {
+              if (!idFilter.has(item.id)) continue;
+            } else if (!item.enabled) {
+              continue;
+            }
+            if (!force) {
+              const lastMs = item.ai?.lastSyncAt ? Date.parse(item.ai.lastSyncAt) : Number.NaN;
+              if (Number.isFinite(lastMs) && nowMs - lastMs < intervalMs - toleranceMs) {
+                continue;
+              }
+            }
+            targets.push({ index: i, item });
+          }
+
+          if (targets.length === 0) {
+            return { attempted: 0, synced: 0, failed: 0, changed: false, results: [] };
+          }
+
+          const nextItems = [...storage.items];
+          const nextNotified = { ...storage.notified };
+          const results = [];
+          let synced = 0;
+          let failed = 0;
+          let cursor = 0;
+          const concurrency = Math.min(3, targets.length);
+
+          async function worker() {
+            while (cursor < targets.length && active && !lifecycle.signal.aborted) {
+              const current = targets[cursor++];
+              let res;
+              try {
+                res = await fetchAiAccount(current.item.aiProvider, current.item.aiApiKey, {
+                  signal: lifecycle.signal,
+                  nowMs: now(),
+                });
+              } catch (err) {
+                res = {
+                  ok: false,
+                  code: 'network-error',
+                  error: err instanceof Error ? err.message : 'AI 状态请求失败',
+                };
+              }
+              if (!active) return;
+
+              const updatedItem = applyAiFetchResult(
+                current.item,
+                res,
+                new Date(now()).toISOString() || nowIso,
+                nextNotified,
+              );
+              nextItems[current.index] = updatedItem;
+
+              if (res?.ok) {
+                synced++;
+                results.push({ id: current.item.id, name: current.item.name, ok: true });
+              } else {
+                failed++;
+                results.push({
+                  id: current.item.id,
+                  name: current.item.name,
+                  ok: false,
+                  error: res?.error || 'AI 同步失败',
+                });
+              }
+            }
+          }
+
+          await Promise.all(Array.from({ length: concurrency }, () => worker()));
+          if (!active) {
+            return { attempted: targets.length, synced, failed, changed: false, results };
+          }
+
+          storage.items = nextItems;
+          storage.notified = nextNotified;
+          return {
+            attempted: targets.length,
+            synced,
+            failed,
+            changed: targets.length > 0,
+            results,
+          };
+        }
+
         async function runCheck({ draftConfig, isDraft = false, forceAlerts = true } = {}) {
           if (!active) {
             return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
@@ -594,8 +838,13 @@ export function createMonitorBackend(dependencies = {}) {
           const storage = await readStorage();
 
           let syncReport = { attempted: 0, synced: 0, failed: 0, changed: false, results: [] };
+          let aiSyncReport = { attempted: 0, synced: 0, failed: 0, changed: false, results: [] };
           if (!isDraft) {
             syncReport = await syncSubscriptionItems(storage, config, { force: false });
+            if (!active) {
+              return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
+            }
+            aiSyncReport = await syncAiItems(storage, config, { force: false });
             if (!active) {
               return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
             }
@@ -773,10 +1022,14 @@ export function createMonitorBackend(dependencies = {}) {
 
           let message;
           let tone = 'success';
-          const syncSuffix =
-            syncReport.attempted > 0
-              ? `（同步订阅 ${syncReport.synced}/${syncReport.attempted}${syncReport.failed > 0 ? `，失败 ${syncReport.failed}` : ''}）`
-              : '';
+          const syncParts = [];
+          if (syncReport.attempted > 0) {
+            syncParts.push(`订阅 ${syncReport.synced}/${syncReport.attempted}${syncReport.failed > 0 ? `，失败 ${syncReport.failed}` : ''}`);
+          }
+          if (aiSyncReport.attempted > 0) {
+            syncParts.push(`AI ${aiSyncReport.synced}/${aiSyncReport.attempted}${aiSyncReport.failed > 0 ? `，失败 ${aiSyncReport.failed}` : ''}`);
+          }
+          const syncSuffix = syncParts.length > 0 ? `（已同步 ${syncParts.join('；')}）` : '';
           if (!config.notify.enabled) {
             tone = 'info';
             message = `巡检完成：共 ${evaluated.counts.enabled} 项启用，${evaluated.counts.urgent} 项需关注${syncSuffix}（后台通知当前已关闭）。`;
@@ -802,6 +1055,7 @@ export function createMonitorBackend(dependencies = {}) {
             alertsSent,
             digestSent,
             syncReport,
+            aiSyncReport,
             counts: evaluated.counts,
           };
         }
@@ -1029,6 +1283,163 @@ export function createMonitorBackend(dependencies = {}) {
           };
         }
 
+        async function handleParseAi(payload) {
+          if (!active) {
+            return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
+          }
+          if (!isObject(payload)) {
+            return { status: 400, body: { ok: false, error: '请求参数无效。' } };
+          }
+
+          let provider = typeof payload.provider === 'string' ? payload.provider.trim() : '';
+          let apiKey = typeof payload.apiKey === 'string' ? payload.apiKey.trim() : '';
+          const itemId = typeof payload.itemId === 'string' ? payload.itemId.trim() : '';
+
+          if (!apiKey && itemId) {
+            const storage = await readStorage();
+            const found = storage.items.find(it => it.id === itemId);
+            if (!found || found.kind !== 'ai' || !found.aiApiKey) {
+              return { status: 404, body: { ok: false, error: '未找到已保存的 API Key。' } };
+            }
+            apiKey = found.aiApiKey;
+            if (!provider) provider = found.aiProvider || '';
+          }
+
+          const spec = getAiProviderSpec(provider);
+          if (!spec) {
+            return { status: 400, body: { ok: false, error: '请选择有效的 AI 平台（DeepSeek 或 OpenCode Go）。' } };
+          }
+          if (!apiKey) {
+            return { status: 400, body: { ok: false, error: `请输入 ${spec.label} API Key。` } };
+          }
+
+          const res = await fetchAiAccount(spec.id, apiKey, {
+            signal: lifecycle.signal,
+            nowMs: now(),
+          });
+          if (!active) {
+            return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
+          }
+          if (!res?.ok) {
+            const status = res?.code === 'invalid-provider' || res?.code === 'invalid-key' ? 400 : 502;
+            return {
+              status,
+              body: {
+                ok: false,
+                code: res?.code || 'fetch-failed',
+                error: res?.error || `读取 ${spec.label} 状态失败`,
+              },
+            };
+          }
+
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              parsed: buildAiParsedPreview(res.data, now()),
+              message: `已成功读取 ${spec.label} 账号状态`,
+            },
+          };
+        }
+
+        async function handleSyncAi(payload) {
+          if (!active) {
+            return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
+          }
+          if (payload !== undefined && !isObject(payload)) {
+            return { ok: false, code: 'invalid-request', tone: 'error', error: '请求参数无效。', message: '请求参数无效。' };
+          }
+          const { draftConfig, isDraft } = resolveDraftFlag(payload);
+          const config = readMonitorConfig(draftConfig ?? getSavedConfig());
+          const storage = await readStorage();
+          const targetId = typeof payload?.id === 'string' && payload.id.trim() ? payload.id.trim() : '';
+
+          if (targetId) {
+            const found = storage.items.find(it => it.id === targetId);
+            if (!found) {
+              return { ok: false, code: 'not-found', tone: 'error', error: '未找到对应的监控项。', message: '未找到对应的监控项。' };
+            }
+            if (found.kind !== 'ai' || !found.aiProvider || !found.aiApiKey) {
+              return { ok: false, code: 'invalid-request', tone: 'error', error: '该监控项未配置 AI 平台或 API Key。', message: '该监控项未配置 AI 平台或 API Key。' };
+            }
+          }
+
+          const report = await syncAiItems(storage, config, {
+            itemIds: targetId ? [targetId] : null,
+            force: true,
+          });
+          if (!active) {
+            return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
+          }
+
+          if (report.attempted === 0) {
+            const evaluated = evaluateMonitorState(config, now(), storage.items);
+            return {
+              ok: true,
+              tone: 'info',
+              attempted: 0,
+              synced: 0,
+              failed: 0,
+              message: '当前没有已启用的 AI 订阅监控项。',
+              summary: buildSummaryPayload(config, evaluated, storage),
+            };
+          }
+
+          if (!isDraft && report.changed) {
+            try {
+              await writeStorageOrThrow(storage);
+            } catch (error) {
+              const errRes = storageErrorResponse(error);
+              return {
+                ok: false,
+                code: 'storage-error',
+                tone: 'error',
+                error: errRes.body.error,
+                message: errRes.body.error,
+              };
+            }
+          }
+
+          const evaluated = evaluateMonitorState(config, now(), storage.items);
+          const summary = buildSummaryPayload(config, evaluated, storage);
+
+          if (targetId && report.failed > 0) {
+            const errText = report.results[0]?.error || 'AI 监控同步失败';
+            return {
+              ok: false,
+              code: 'sync-failed',
+              tone: 'error',
+              attempted: report.attempted,
+              synced: report.synced,
+              failed: report.failed,
+              results: report.results,
+              error: errText,
+              message: `同步失败：${errText}`,
+              summary,
+            };
+          }
+
+          const tone = report.failed === 0 ? 'success' : report.synced > 0 ? 'warn' : 'error';
+          const ok = report.synced > 0;
+          const message = targetId
+            ? `已同步「${report.results[0]?.name || targetId}」最新 AI 状态`
+            : report.failed === 0
+              ? `已同步 ${report.synced} 个 AI 监控项${isDraft ? '（草稿预览未写入）' : ''}`
+              : `AI 同步完成：成功 ${report.synced}，失败 ${report.failed}`;
+
+          return {
+            ok,
+            tone,
+            attempted: report.attempted,
+            synced: report.synced,
+            failed: report.failed,
+            results: report.results,
+            ...(ok ? {} : { error: message }),
+            message,
+            summary,
+          };
+        }
+
         async function handleSaveItem(payload) {
           if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
           if (!isObject(payload)) {
@@ -1090,7 +1501,25 @@ export function createMonitorBackend(dependencies = {}) {
             savedItem.kind === 'subscription' &&
             (!existing || existing.kind !== 'subscription' || existing.subscriptionUrl !== savedItem.subscriptionUrl),
           );
+          const aiKeyOrProviderChanged = Boolean(
+            savedItem.kind === 'ai' &&
+            (!existing ||
+              existing.kind !== 'ai' ||
+              existing.aiProvider !== savedItem.aiProvider ||
+              existing.aiApiKey !== savedItem.aiApiKey),
+          );
+          if (targetId && aiKeyOrProviderChanged && Object.hasOwn(nextNotified, targetId)) {
+            nextNotified[targetId] = {
+              ...nextNotified[targetId],
+              aiBalanceThresholds: [],
+              lastAiBalance: null,
+              aiQuotaWindows: {},
+              syncFailureAlerted: false,
+            };
+          }
+
           let syncNotice = '';
+          let syncNoticePrefix = '订阅同步失败';
           if (
             savedItem.kind === 'subscription' &&
             savedItem.subscriptionUrl &&
@@ -1109,6 +1538,28 @@ export function createMonitorBackend(dependencies = {}) {
             });
             if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
             savedItem = applySubscriptionFetchResult(
+              savedItem,
+              fetchRes,
+              new Date(now()).toISOString(),
+              nextNotified,
+            );
+            if (!fetchRes?.ok) {
+              syncNotice = fetchRes?.error || '初次同步失败';
+            }
+          } else if (
+            savedItem.kind === 'ai' &&
+            savedItem.aiProvider &&
+            savedItem.aiApiKey &&
+            (aiKeyOrProviderChanged || !savedItem.ai) &&
+            !isObject(payload.ai)
+          ) {
+            syncNoticePrefix = 'AI 同步失败';
+            const fetchRes = await fetchAiAccount(savedItem.aiProvider, savedItem.aiApiKey, {
+              signal: lifecycle.signal,
+              nowMs: now(),
+            });
+            if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
+            savedItem = applyAiFetchResult(
               savedItem,
               fetchRes,
               new Date(now()).toISOString(),
@@ -1142,7 +1593,7 @@ export function createMonitorBackend(dependencies = {}) {
             body: {
               ok: true,
               item: evaluatedItem,
-              message: syncNotice ? `${baseMsg}（订阅同步失败：${syncNotice}）` : baseMsg,
+              message: syncNotice ? `${baseMsg}（${syncNoticePrefix}：${syncNotice}）` : baseMsg,
               summary: buildSummaryPayload(config, evaluated, storage),
             },
           };
@@ -1325,9 +1776,10 @@ export function createMonitorBackend(dependencies = {}) {
           }
           if (!active) return;
           const config = readMonitorConfig(getSavedConfig());
-          const intervalMinutes = config.notify.enabled
+          const baseInterval = config.notify.enabled
             ? config.notify.checkIntervalMinutes
             : Math.min(60, config.subscription.syncIntervalHours * 60);
+          const intervalMinutes = Math.min(baseInterval, config.ai.syncIntervalMinutes || 10);
           const intervalMs = Math.max(1, intervalMinutes) * 60_000;
           timer = setInterval(() => {
             if (!active) return;
@@ -1460,6 +1912,34 @@ export function createMonitorBackend(dependencies = {}) {
         );
 
         unregister.push(
+          ctx.route('POST', 'ai/parse', async (req, res) => {
+            let payload;
+            try {
+              payload = await readPayload(req, { allowEmpty: false });
+            } catch {
+              reply(res, 400, { ok: false, error: '请求参数无效。' });
+              return;
+            }
+            const outcome = await enqueue(() => handleParseAi(payload));
+            reply(res, outcome.status, outcome.body);
+          }),
+        );
+
+        unregister.push(
+          ctx.route('POST', 'ai/sync', async (req, res) => {
+            let payload;
+            try {
+              payload = await readPayload(req, { allowEmpty: true });
+            } catch {
+              reply(res, 400, { ok: false, tone: 'error', error: '请求参数无效。', message: '请求参数无效。' });
+              return;
+            }
+            const result = await enqueue(() => handleSyncAi(payload));
+            reply(res, statusCodeForAction(result), result);
+          }),
+        );
+
+        unregister.push(
           ctx.route('POST', 'check', async (req, res) => {
             let payload;
             try {
@@ -1506,6 +1986,9 @@ export function createMonitorBackend(dependencies = {}) {
           unregister.push(ctx.action('send-summary', invocation => runTestSummary(invocation)));
           unregister.push(
             ctx.action('sync-subscriptions', invocation => enqueue(() => handleSyncSubscriptions(invocation))),
+          );
+          unregister.push(
+            ctx.action('sync-ai', invocation => enqueue(() => handleSyncAi(invocation))),
           );
         }
 
