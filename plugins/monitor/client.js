@@ -65,7 +65,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.4.0',
+  version: '1.4.1',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -140,7 +140,7 @@ export const manifest = {
       {
         id: 'subscription',
         title: '节点订阅同步',
-        description: '配置机场 / 节点订阅链接的后台自动同步间隔、流量预警阈值及可选代理；订阅链接本身仅保存在服务端私有存储中。',
+        description: '配置机场 / 节点订阅链接的后台自动同步间隔、流量预警阈值及可选代理。',
         fields: [
           {
             key: 'subscription.syncIntervalHours',
@@ -189,7 +189,7 @@ export const manifest = {
       {
         id: 'ai',
         title: 'AI 订阅监控',
-        description: '配置 DeepSeek（余额型）与 OpenCode Go（多窗口配额型）的后台自动检测频率与默认告警阈值；API Key 仅保存在服务端私有存储中。',
+        description: '配置 DeepSeek（余额型）与 OpenCode Go（多窗口配额型）的后台自动检测频率与默认告警阈值。',
         fields: [
           {
             key: 'ai.syncIntervalMinutes',
@@ -562,7 +562,7 @@ function validateItemDraft(raw) {
       if (rawSubUrl.length > 2048) return { ok: false, error: '订阅链接长度不能超过 2048 个字符。' };
       subscriptionUrl = safeHttpUrl(rawSubUrl);
       if (!subscriptionUrl) return { ok: false, error: '订阅链接仅支持 http:// 或 https:// 开头的有效地址。' };
-    } else if (!(raw.id && raw.hasSubscriptionUrl)) {
+    } else if (!(raw.id && raw.hasSubscriptionUrl && !raw.subscriptionUrlLoaded)) {
       return { ok: false, error: '请输入有效的订阅链接（http:// 或 https:// 开头）。' };
     }
 
@@ -600,7 +600,7 @@ function validateItemDraft(raw) {
       if (rawKey.length > 512) return { ok: false, error: 'API Key 长度不能超过 512 个字符。' };
       if (/[\r\n]/.test(rawKey)) return { ok: false, error: 'API Key 不能包含换行符。' };
       aiApiKey = rawKey;
-    } else if (!(raw.id && raw.hasAiApiKey)) {
+    } else if (!(raw.id && raw.hasAiApiKey && !raw.aiApiKeyLoaded)) {
       return { ok: false, error: '请输入有效的 API Key。' };
     }
 
@@ -917,6 +917,9 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
       }
     }
 
+    const legacySubUrl = kind === 'subscription' ? safeHttpUrl(item.subscriptionUrl) : '';
+    const legacyAiApiKey = kind === 'ai' && typeof item.aiApiKey === 'string' ? item.aiApiKey.trim() : '';
+
     return {
       id,
       kind,
@@ -943,6 +946,8 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
       expiryStatusText: parsed ? statusText : '',
       primaryTrigger: 'expiry',
       progress,
+      ...(kind === 'subscription' ? { subscriptionUrl: legacySubUrl, hasSubscriptionUrl: Boolean(legacySubUrl) } : {}),
+      ...(kind === 'ai' ? { aiApiKey: legacyAiApiKey, hasAiApiKey: Boolean(legacyAiApiKey) } : {}),
     };
   });
 
@@ -1910,6 +1915,12 @@ const STAGE_CSS = `
 .sm-meta-cell.is-full {
   grid-column: 1 / -1;
 }
+.sm-meta-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .sm-meta-label {
   font-size: 11px;
   color: var(--sm-muted);
@@ -1919,6 +1930,14 @@ const STAGE_CSS = `
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   word-break: break-word;
+}
+.sm-meta-val.is-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
 }
 .sm-meta-val[data-warn="true"] {
   color: var(--sm-warning);
@@ -2571,6 +2590,50 @@ const STAGE_CSS = `
   color: var(--sm-warning);
   font-weight: 600;
 }
+.sm-console-secret-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--sm-input-bg);
+  border: 1px solid var(--sm-border);
+  font-size: 12px;
+}
+.sm-console-secret-label {
+  color: var(--sm-muted);
+  flex: none;
+  font-weight: 600;
+}
+.sm-console-secret-val {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--sm-fg);
+  word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.sm-copy-btn {
+  appearance: none;
+  border: 1px solid var(--sm-border);
+  background: var(--sm-pill-bg);
+  color: var(--sm-muted);
+  border-radius: 7px;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex: none;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+.sm-copy-btn:hover {
+  color: var(--sm-fg);
+  border-color: var(--sm-accent);
+}
 .sm-console-item-note {
   font-size: 12px;
   color: var(--sm-muted);
@@ -2959,6 +3022,51 @@ export function createMonitorFrontend() {
     }, 3500);
   }
 
+  async function copyToClipboard(text, label = '内容') {
+    const str = typeof text === 'string' ? text.trim() : '';
+    if (!str) {
+      currentCtx?.toast?.(`暂无可复制的${label}`, 'info');
+      return false;
+    }
+    const doc = rootEl?.ownerDocument || consoleBodyEl?.ownerDocument;
+    try {
+      const clipboard = doc?.defaultView?.navigator?.clipboard ?? globalThis.navigator?.clipboard;
+      if (clipboard && typeof clipboard.writeText === 'function') {
+        await clipboard.writeText(str);
+        currentCtx?.toast?.(`已复制${label}`, 'success');
+        return true;
+      }
+    } catch {
+      // Fallback to execCommand below
+    }
+    if (doc?.body && typeof doc.createElement === 'function') {
+      const textarea = doc.createElement('textarea');
+      textarea.value = str;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.top = '-9999px';
+      textarea.style.left = '-9999px';
+      textarea.style.opacity = '0';
+      doc.body.appendChild(textarea);
+      try {
+        textarea.focus?.({ preventScroll: true });
+        textarea.select();
+        textarea.setSelectionRange?.(0, str.length);
+        const ok = typeof doc.execCommand === 'function' ? doc.execCommand('copy') : false;
+        if (ok) {
+          currentCtx?.toast?.(`已复制${label}`, 'success');
+          return true;
+        }
+      } catch {
+        // Ignore fallback failure
+      } finally {
+        textarea.remove();
+      }
+    }
+    currentCtx?.toast?.(`复制${label}失败，请手动选中复制`, 'warn');
+    return false;
+  }
+
   function clearAllGhosts() {
     for (const ghost of [...activeGhosts]) {
       if (ghost.timer) clearTimeout(ghost.timer);
@@ -3132,6 +3240,8 @@ export function createMonitorFrontend() {
   function emptyDraft(item = null) {
     if (item) {
       const kind = item.kind === 'subscription' ? 'subscription' : item.kind === 'ai' ? 'ai' : 'manual';
+      const subUrl = typeof item.subscriptionUrl === 'string' ? item.subscriptionUrl : '';
+      const aiKey = typeof item.aiApiKey === 'string' ? item.aiApiKey : '';
       return {
         id: item.id,
         kind,
@@ -3142,8 +3252,9 @@ export function createMonitorFrontend() {
         remindDays: typeof item.remindDaysRaw === 'string' ? item.remindDaysRaw : '',
         trafficRemindPercents:
           typeof item.trafficRemindPercentsRaw === 'string' ? item.trafficRemindPercentsRaw : '',
-        subscriptionUrl: '',
-        hasSubscriptionUrl: Boolean(item.hasSubscriptionUrl),
+        subscriptionUrl: subUrl,
+        hasSubscriptionUrl: Boolean(subUrl || item.hasSubscriptionUrl),
+        subscriptionUrlLoaded: Boolean(subUrl),
         subscriptionUrlMasked: item.subscriptionUrlMasked || '',
         subscriptionUserAgent: item.subscriptionUserAgent || '',
         parsedSubscription: null,
@@ -3151,8 +3262,9 @@ export function createMonitorFrontend() {
           typeof item.aiProvider === 'string' && Object.hasOwn(AI_PROVIDERS, item.aiProvider)
             ? item.aiProvider
             : 'deepseek',
-        aiApiKey: '',
-        hasAiApiKey: Boolean(item.hasAiApiKey),
+        aiApiKey: aiKey,
+        hasAiApiKey: Boolean(aiKey || item.hasAiApiKey),
+        aiApiKeyLoaded: Boolean(aiKey),
         aiApiKeyMasked: item.aiApiKeyMasked || '',
         aiBalanceRemindThresholds:
           typeof item.aiBalanceRemindThresholdsRaw === 'string' ? item.aiBalanceRemindThresholdsRaw : '',
@@ -3180,12 +3292,14 @@ export function createMonitorFrontend() {
       trafficRemindPercents: '',
       subscriptionUrl: '',
       hasSubscriptionUrl: false,
+      subscriptionUrlLoaded: false,
       subscriptionUrlMasked: '',
       subscriptionUserAgent: '',
       parsedSubscription: null,
       aiProvider: 'deepseek',
       aiApiKey: '',
       hasAiApiKey: false,
+      aiApiKeyLoaded: false,
       aiApiKeyMasked: '',
       aiBalanceRemindThresholds: '',
       aiQuotaRemindPercents: '',
@@ -3926,7 +4040,7 @@ export function createMonitorFrontend() {
       renderConsole({ preserveEditor: false });
       return;
     }
-    if (!rawUrl && !(draft.id && draft.hasSubscriptionUrl)) {
+    if (!rawUrl && !(draft.id && draft.hasSubscriptionUrl && !draft.subscriptionUrlLoaded)) {
       consoleParsePreview = { tone: 'warn', lines: ['请先粘贴订阅链接，再点击读取。'] };
       renderConsole({ preserveEditor: false });
       return;
@@ -4056,7 +4170,7 @@ export function createMonitorFrontend() {
       return;
     }
     const rawKey = typeof draft.aiApiKey === 'string' ? draft.aiApiKey.trim() : '';
-    if (!rawKey && !(draft.id && draft.hasAiApiKey)) {
+    if (!rawKey && !(draft.id && draft.hasAiApiKey && !draft.aiApiKeyLoaded)) {
       consoleParsePreview = { tone: 'warn', lines: [`请先输入 ${spec.label} API Key，再点击读取。`] };
       renderConsole({ preserveEditor: false });
       return;
@@ -4962,36 +5076,73 @@ export function createMonitorFrontend() {
         ? `${(activeItem.aiQuotaRemindPercents || DEFAULT_AI_QUOTA_REMIND_PERCENTS).join('%, ')}%`
         : `${(activeItem.aiBalanceRemindThresholds || DEFAULT_AI_BALANCE_REMIND_THRESHOLDS).join(', ')}`;
     const cells = [
-      ['到期日期', expireDisplay, false, false],
-      ['续费周期', activeItem.cycleLabel, false, false],
-      ['费用', activeItem.price || '未填写', false, false],
-      ['提醒阈值', `${activeItem.remindDays.join(', ')} 天`, false, false],
+      { label: '到期日期', value: expireDisplay },
+      { label: '续费周期', value: activeItem.cycleLabel },
+      { label: '费用', value: activeItem.price || '未填写' },
+      { label: '提醒阈值', value: `${activeItem.remindDays.join(', ')} 天` },
       ...(activeItem.kind === 'subscription'
         ? [
-            ['流量预警', `${(activeItem.trafficRemindPercents || DEFAULT_TRAFFIC_REMIND_PERCENTS).join('%, ')}%`, false, false],
-            ['订阅来源', activeItem.subscriptionHost || '已配置', false, false],
+            { label: '流量预警', value: `${(activeItem.trafficRemindPercents || DEFAULT_TRAFFIC_REMIND_PERCENTS).join('%, ')}%` },
+            { label: '订阅来源', value: activeItem.subscriptionHost || '已配置' },
+            ...(activeItem.subscriptionUrl
+              ? [
+                  {
+                    label: '订阅链接',
+                    value: activeItem.subscriptionUrl,
+                    full: true,
+                    mono: true,
+                    copyValue: activeItem.subscriptionUrl,
+                    copyLabel: '订阅链接',
+                  },
+                ]
+              : []),
           ]
         : []),
       ...(activeItem.kind === 'ai'
         ? [
-            ['AI 平台', activeItem.aiProviderLabel || activeItem.aiProvider, false, false],
-            ['API Key', activeItem.aiApiKeyMasked || '已配置', false, false],
-            [activeItem.aiMode === 'quota' ? '配额预警' : '低余额预警', aiThresholdDisplay, false, false],
+            { label: 'AI 平台', value: activeItem.aiProviderLabel || activeItem.aiProvider },
+            { label: activeItem.aiMode === 'quota' ? '配额预警' : '低余额预警', value: aiThresholdDisplay },
+            {
+              label: 'API Key',
+              value: activeItem.aiApiKey || activeItem.aiApiKeyMasked || '已配置',
+              full: true,
+              mono: true,
+              copyValue: activeItem.aiApiKey || '',
+              copyLabel: 'API Key',
+            },
           ]
         : []),
-      ['通知渠道', chDesc.text, true, chDesc.missing],
+      { label: '通知渠道', value: chDesc.text, full: true, warn: chDesc.missing },
     ];
-    for (const [k, v, full, warn] of cells) {
+    for (const entry of cells) {
       const cell = doc.createElement('div');
-      cell.className = `sm-meta-cell${full ? ' is-full' : ''}`;
-      const label = doc.createElement('span');
-      label.className = 'sm-meta-label';
-      label.textContent = k;
+      cell.className = `sm-meta-cell${entry.full ? ' is-full' : ''}`;
+      if (entry.copyValue) {
+        const headRow = doc.createElement('div');
+        headRow.className = 'sm-meta-head';
+        const label = doc.createElement('span');
+        label.className = 'sm-meta-label';
+        label.textContent = entry.label;
+        const copyBtn = doc.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'sm-copy-btn';
+        copyBtn.textContent = '复制';
+        copyBtn.addEventListener('click', () => {
+          void copyToClipboard(entry.copyValue, entry.copyLabel || entry.label);
+        });
+        headRow.append(label, copyBtn);
+        cell.append(headRow);
+      } else {
+        const label = doc.createElement('span');
+        label.className = 'sm-meta-label';
+        label.textContent = entry.label;
+        cell.append(label);
+      }
       const val = doc.createElement('span');
-      val.className = 'sm-meta-val';
-      if (warn) val.dataset.warn = 'true';
-      val.textContent = v;
-      cell.append(label, val);
+      val.className = `sm-meta-val${entry.mono ? ' is-mono' : ''}`;
+      if (entry.warn) val.dataset.warn = 'true';
+      val.textContent = entry.value;
+      cell.append(val);
       grid.append(cell);
     }
     body.append(grid);
@@ -5396,9 +5547,9 @@ export function createMonitorFrontend() {
         const chQuery = Array.isArray(item.notifyProfiles) ? item.notifyProfiles.join(' ') : '';
         const kindQuery =
           item.kind === 'subscription'
-            ? `节点订阅 ${item.subscriptionHost || ''}`
+            ? `节点订阅 ${item.subscriptionHost || ''} ${item.subscriptionUrl || ''}`
             : item.kind === 'ai'
-              ? `AI 订阅 ${item.aiProviderLabel || ''} ${item.aiProvider || ''} ${item.ai?.currency || ''}`
+              ? `AI 订阅 ${item.aiProviderLabel || ''} ${item.aiProvider || ''} ${item.ai?.currency || ''} ${item.aiApiKey || ''}`
               : '';
         const hay = `${item.name}\n${item.price}\n${item.note}\n${item.cycleLabel}\n${chQuery}\n${kindQuery}`.toLowerCase();
         if (!hay.includes(query)) return false;
@@ -5515,9 +5666,6 @@ export function createMonitorFrontend() {
               warn: false,
             }
           : null,
-        item.kind === 'ai' && item.aiApiKeyMasked
-          ? { text: `Key：${item.aiApiKeyMasked}`, warn: false }
-          : null,
         { text: `渠道：${chDesc.text}`, warn: chDesc.missing },
       ].filter(Boolean);
       for (const entry of metaEntries) {
@@ -5528,6 +5676,32 @@ export function createMonitorFrontend() {
       }
 
       card.append(top, meta);
+
+      const secretEntries = [];
+      if (item.kind === 'subscription' && item.subscriptionUrl) {
+        secretEntries.push({ label: '订阅链接', value: item.subscriptionUrl });
+      } else if (item.kind === 'ai' && item.aiApiKey) {
+        secretEntries.push({ label: 'API Key', value: item.aiApiKey });
+      }
+      for (const sec of secretEntries) {
+        const secRow = doc.createElement('div');
+        secRow.className = 'sm-console-secret-row';
+        const secLabel = doc.createElement('span');
+        secLabel.className = 'sm-console-secret-label';
+        secLabel.textContent = sec.label;
+        const secVal = doc.createElement('span');
+        secVal.className = 'sm-console-secret-val';
+        secVal.textContent = sec.value;
+        const copyBtn = doc.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'sm-copy-btn';
+        copyBtn.textContent = '复制';
+        copyBtn.addEventListener('click', () => {
+          void copyToClipboard(sec.value, sec.label);
+        });
+        secRow.append(secLabel, secVal, copyBtn);
+        card.append(secRow);
+      }
 
       if (item.kind === 'subscription' && item.traffic) {
         const tr = item.traffic;
@@ -5896,12 +6070,10 @@ export function createMonitorFrontend() {
     };
 
     if (isSub) {
-      const subUrlHint =
-        draft.id && draft.hasSubscriptionUrl
-          ? `已保存订阅地址（${draft.subscriptionUrlMasked || '已隐藏'}）；留空则沿用原链接，填写新地址将覆盖。`
-          : '仅保存在服务端私有存储，不会在首页数据或通知消息中明文输出。';
+      const subUrlRequired = !(draft.id && draft.hasSubscriptionUrl && !draft.subscriptionUrlLoaded);
+      const subUrlHint = '支持 Clash / V2Ray 等标准订阅链接，支持查看与直接修改；通知消息中不会输出原始订阅链接。';
       const subUrlField = makeField('订阅链接', {
-        required: !(draft.id && draft.hasSubscriptionUrl),
+        required: subUrlRequired,
         full: true,
         hint: subUrlHint,
       });
@@ -5909,16 +6081,23 @@ export function createMonitorFrontend() {
       subRow.className = 'sm-sub-url-row';
       const subUrlInput = doc.createElement('input');
       subUrlInput.type = 'url';
+      subUrlInput.spellcheck = false;
       subUrlInput.className = 'sm-input';
       subUrlInput.name = 'subscriptionUrl';
-      subUrlInput.placeholder =
-        draft.id && draft.hasSubscriptionUrl
-          ? '留空保留已保存链接，或粘贴新订阅链接替换'
-          : 'https://example.com/api/v1/client/subscribe?token=…';
+      subUrlInput.required = subUrlRequired;
+      subUrlInput.placeholder = 'https://example.com/api/v1/client/subscribe?token=…';
       subUrlInput.value = draft.subscriptionUrl || '';
       subUrlInput.addEventListener('input', () => {
         draft.subscriptionUrl = subUrlInput.value;
         draft.parsedSubscription = null;
+      });
+      const copySubBtn = doc.createElement('button');
+      copySubBtn.type = 'button';
+      copySubBtn.className = 'sm-btn sm-btn-sm';
+      copySubBtn.textContent = '复制';
+      copySubBtn.disabled = consoleBusy;
+      copySubBtn.addEventListener('click', () => {
+        void copyToClipboard(subUrlInput.value, '订阅链接');
       });
       const parseBtn = doc.createElement('button');
       parseBtn.type = 'button';
@@ -5928,7 +6107,7 @@ export function createMonitorFrontend() {
       parseBtn.addEventListener('click', () => {
         void parseSubscriptionDraft(draft);
       });
-      subRow.append(subUrlInput, parseBtn);
+      subRow.append(subUrlInput, copySubBtn, parseBtn);
       subUrlField.wrap.append(subRow);
       subUrlField.attachHint();
 
@@ -5988,30 +6167,35 @@ export function createMonitorFrontend() {
       providerField.attachHint();
       grid.append(providerField.wrap);
 
-      const keyHint =
-        draft.id && draft.hasAiApiKey
-          ? `已保存 API Key（${draft.aiApiKeyMasked || '已隐藏'}）；留空则沿用原 Key，填写新 Key 将覆盖。`
-          : 'API Key 仅保存在服务端私有存储中，不会在首页接口或通知消息中明文输出。';
+      const keyRequired = !(draft.id && draft.hasAiApiKey && !draft.aiApiKeyLoaded);
+      const keyHint = '用于定时查询平台余额或配额，支持明文查看与直接修改；通知消息中不会输出 API Key。';
       const keyField = makeField('API Key', {
-        required: !(draft.id && draft.hasAiApiKey),
+        required: keyRequired,
         full: true,
         hint: keyHint,
       });
       const keyRow = doc.createElement('div');
       keyRow.className = 'sm-sub-url-row';
       const keyInput = doc.createElement('input');
-      keyInput.type = 'password';
+      keyInput.type = 'text';
+      keyInput.spellcheck = false;
       keyInput.autocomplete = 'off';
       keyInput.className = 'sm-input';
       keyInput.name = 'aiApiKey';
-      keyInput.placeholder =
-        draft.id && draft.hasAiApiKey
-          ? '留空保留已保存 API Key，或粘贴新 Key 替换'
-          : providerSpec.keyPlaceholder;
+      keyInput.required = keyRequired;
+      keyInput.placeholder = providerSpec.keyPlaceholder;
       keyInput.value = draft.aiApiKey || '';
       keyInput.addEventListener('input', () => {
         draft.aiApiKey = keyInput.value;
         draft.parsedAi = null;
+      });
+      const copyKeyBtn = doc.createElement('button');
+      copyKeyBtn.type = 'button';
+      copyKeyBtn.className = 'sm-btn sm-btn-sm';
+      copyKeyBtn.textContent = '复制';
+      copyKeyBtn.disabled = consoleBusy;
+      copyKeyBtn.addEventListener('click', () => {
+        void copyToClipboard(keyInput.value, 'API Key');
       });
       const parseAiBtn = doc.createElement('button');
       parseAiBtn.type = 'button';
@@ -6021,7 +6205,7 @@ export function createMonitorFrontend() {
       parseAiBtn.addEventListener('click', () => {
         void parseAiDraft(draft);
       });
-      keyRow.append(keyInput, parseAiBtn);
+      keyRow.append(keyInput, copyKeyBtn, parseAiBtn);
       keyField.wrap.append(keyRow);
       keyField.attachHint();
 

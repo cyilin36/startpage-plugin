@@ -82,7 +82,7 @@ export const settingsSchema = {
     {
       id: 'subscription',
       title: '节点订阅同步',
-      description: '配置机场 / 节点订阅链接的后台自动同步间隔、流量预警阈值及可选代理；订阅链接本身仅保存在服务端私有存储中。',
+      description: '配置机场 / 节点订阅链接的后台自动同步间隔、流量预警阈值及可选代理。',
       fields: [
         {
           key: 'subscription.syncIntervalHours',
@@ -131,7 +131,7 @@ export const settingsSchema = {
     {
       id: 'ai',
       title: 'AI 订阅监控',
-      description: '配置 DeepSeek（余额型）与 OpenCode Go（多窗口配额型）的后台自动检测频率与默认告警阈值；API Key 仅保存在服务端私有存储中。',
+      description: '配置 DeepSeek（余额型）与 OpenCode Go（多窗口配额型）的后台自动检测频率与默认告警阈值。',
       fields: [
         {
           key: 'ai.syncIntervalMinutes',
@@ -255,7 +255,7 @@ export const settingsSchema = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.4.0',
+  version: '1.4.1',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],

@@ -1181,7 +1181,8 @@ export function evaluateItem(
   );
 
   const subSnap = kind === 'subscription' ? normalizeSubscriptionSnapshot(item.subscription) : null;
-  const maskedUrl = kind === 'subscription' ? maskSubscriptionUrl(item.subscriptionUrl) : { host: '', masked: '' };
+  const subscriptionUrl = kind === 'subscription' ? safeHttpUrl(item.subscriptionUrl) : '';
+  const maskedUrl = kind === 'subscription' ? maskSubscriptionUrl(subscriptionUrl) : { host: '', masked: '' };
   const traffic = kind === 'subscription' ? evaluateTraffic(subSnap, trafficRemindPercents) : null;
 
   const defaultAiBalanceThresholds = parseBalanceThresholds(
@@ -1200,8 +1201,9 @@ export function evaluateItem(
   const aiProviderSpec = kind === 'ai' ? getAiProviderSpec(item.aiProvider) || AI_PROVIDERS.deepseek : null;
   const aiProvider = aiProviderSpec ? aiProviderSpec.id : '';
   const aiMode = aiProviderSpec ? aiProviderSpec.mode : '';
-  const hasAiApiKey = kind === 'ai' ? Boolean(typeof item.aiApiKey === 'string' && item.aiApiKey.trim()) : false;
-  const aiApiKeyMasked = kind === 'ai' ? maskApiKey(item.aiApiKey) : '';
+  const aiApiKey = kind === 'ai' && typeof item.aiApiKey === 'string' ? item.aiApiKey.trim() : '';
+  const hasAiApiKey = kind === 'ai' ? Boolean(aiApiKey) : false;
+  const aiApiKeyMasked = kind === 'ai' ? maskApiKey(aiApiKey) : '';
 
   const aiBalanceRemindThresholdsRaw =
     typeof item.aiBalanceRemindThresholds === 'string'
@@ -1435,7 +1437,8 @@ export function evaluateItem(
   };
 
   if (kind === 'subscription') {
-    out.hasSubscriptionUrl = Boolean(maskedUrl.host);
+    out.subscriptionUrl = subscriptionUrl;
+    out.hasSubscriptionUrl = Boolean(subscriptionUrl);
     out.subscriptionHost = maskedUrl.host;
     out.subscriptionUrlMasked = maskedUrl.masked;
     out.subscriptionUserAgent =
@@ -1461,6 +1464,7 @@ export function evaluateItem(
     out.aiProvider = aiProvider;
     out.aiProviderLabel = aiProviderSpec?.label || aiProvider;
     out.aiMode = aiMode;
+    out.aiApiKey = aiApiKey;
     out.hasAiApiKey = hasAiApiKey;
     out.aiApiKeyMasked = aiApiKeyMasked;
     out.aiBalanceRemindThresholds = aiBalanceRemindThresholds;
