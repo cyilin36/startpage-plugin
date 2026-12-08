@@ -65,7 +65,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.4.1',
+  version: '1.4.2',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -3650,6 +3650,12 @@ export function createMonitorFrontend() {
     closeTimer = setTimeout(finishClose, 340);
   }
 
+  function resetConsoleScroll() {
+    if (!consoleBodyEl) return;
+    consoleBodyEl.scrollTop = 0;
+    consoleBodyEl.scrollLeft = 0;
+  }
+
   function openConsole({ view = 'list', item = null } = {}) {
     const wasHidden = !consoleOpen;
     cancelConsoleClosing();
@@ -3671,7 +3677,9 @@ export function createMonitorFrontend() {
       consoleEditingId = null;
       consoleDraft = null;
     }
+    if (consoleBodyEl) delete consoleBodyEl.dataset.view;
     render();
+    resetConsoleScroll();
     if (
       wasHidden &&
       consoleBackdropEl &&
@@ -3711,6 +3719,8 @@ export function createMonitorFrontend() {
       consoleDraft = null;
       consoleError = '';
       consoleParsePreview = null;
+      resetConsoleScroll();
+      if (consoleBodyEl) delete consoleBodyEl.dataset.view;
       render();
     };
 
@@ -5498,7 +5508,7 @@ export function createMonitorFrontend() {
       btn.textContent = label;
       btn.addEventListener('click', () => {
         consoleFilterStatus = key;
-        renderConsole({ preserveEditor: false });
+        renderConsole({ preserveEditor: false, resetScroll: true });
       });
       pills.append(btn);
     }
@@ -5586,7 +5596,7 @@ export function createMonitorFrontend() {
       resetBtn.addEventListener('click', () => {
         consoleFilterStatus = 'all';
         consoleSearch = '';
-        renderConsole({ preserveEditor: false });
+        renderConsole({ preserveEditor: false, resetScroll: true });
       });
       empty.append(p, resetBtn);
       listWrap.append(empty);
@@ -6037,7 +6047,7 @@ export function createMonitorFrontend() {
         }
         consoleError = '';
         consoleParsePreview = null;
-        renderConsole({ preserveEditor: false });
+        renderConsole({ preserveEditor: false, resetScroll: true });
       });
       kindSwitch.append(kBtn);
     }
@@ -6159,7 +6169,7 @@ export function createMonitorFrontend() {
           draft.parsedAi = null;
           consoleParsePreview = null;
           consoleError = '';
-          renderConsole({ preserveEditor: false });
+          renderConsole({ preserveEditor: false, resetScroll: true });
         });
         providerPills.append(pBtn);
       }
@@ -6595,8 +6605,10 @@ export function createMonitorFrontend() {
     consoleBodyEl.append(head, form);
   }
 
-  function renderConsole({ preserveEditor = false } = {}) {
+  function renderConsole({ preserveEditor = false, resetScroll = false } = {}) {
     if (!consoleBackdropEl || !consoleOpen) return;
+    const prevView = consoleBodyEl?.dataset?.view || '';
+    const viewChanged = prevView !== consoleView;
     const evaluated = getEvaluated();
     renderConsoleHeader(evaluated);
     renderConsoleFooter();
@@ -6604,13 +6616,16 @@ export function createMonitorFrontend() {
     if (consoleView === 'editor') {
       if (preserveEditor && consoleBodyEl?.dataset?.view === 'editor') {
         syncEditorChannelPicker();
+        if (resetScroll) resetConsoleScroll();
         return;
       }
       renderConsoleEditorView();
+      if (viewChanged || resetScroll) resetConsoleScroll();
       return;
     }
 
     renderConsoleListView(evaluated);
+    if (viewChanged || resetScroll) resetConsoleScroll();
   }
 
   function renderStageOnlyIfOpen() {
