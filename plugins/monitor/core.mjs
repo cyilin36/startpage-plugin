@@ -1388,7 +1388,9 @@ export function evaluateItem(
   let progress = 0;
 
   if (enabled) {
-    if (parsed && primaryTrigger !== 'traffic' && primaryTrigger !== 'ai') {
+    if (kind === 'subscription') {
+      progress = traffic && traffic.usedPercent !== null ? clamp(traffic.usedPercent / 100, 0, 1) : 0;
+    } else if (parsed && primaryTrigger !== 'ai') {
       if (cycleInfo.months > 0) {
         const prevStart = shiftCalendarMonths(parsed, -cycleInfo.months);
         cycleStart = prevStart.key;
@@ -1399,8 +1401,6 @@ export function evaluateItem(
         const horizon = Math.max(30, remindDays[0] || 30);
         progress = clamp(1 - daysLeft / horizon, 0, 1);
       }
-    } else if (traffic && traffic.usedPercent !== null) {
-      progress = clamp(traffic.usedPercent / 100, 0, 1);
     } else if (aiEval) {
       progress = clamp(aiEval.progress, 0, 1);
     }

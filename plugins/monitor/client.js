@@ -65,7 +65,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.4.2',
+  version: '1.4.3',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -906,7 +906,7 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
     }
 
     let progress = 0;
-    if (parsed && enabled) {
+    if (parsed && enabled && kind !== 'subscription') {
       if (cycleInfo.months > 0) {
         const prevStart = shiftCalendarMonths(parsed, -cycleInfo.months);
         const totalDays = Math.max(1, diffCalendarDays(prevStart, parsed));
@@ -4400,7 +4400,7 @@ export function createMonitorFrontend() {
               s.lead.traffic?.usedPercent ?? null,
               s.lead.ai?.compactText || '',
               s.lead.ai?.status || '',
-              Math.round(clamp(s.lead.progress, 0.06, 1) * 100),
+              Math.round(clamp(s.lead.progress, 0, 1) * 100),
               s.items.length,
             ]),
           );
@@ -4553,7 +4553,7 @@ export function createMonitorFrontend() {
       const bar = doc.createElement('div');
       bar.className = 'sm-thumb-bar';
       const fill = doc.createElement('i');
-      fill.style.width = `${Math.round(clamp(lead.progress, 0.06, 1) * 100)}%`;
+      fill.style.width = `${Math.round(clamp(lead.progress, 0, 1) * 100)}%`;
       bar.append(fill);
 
       btn.append(top, mid, bar);
@@ -4973,23 +4973,36 @@ export function createMonitorFrontend() {
     track.className = 'sm-progress-track';
     const fill = doc.createElement('div');
     fill.className = 'sm-progress-fill';
-    fill.style.width = `${Math.round(clamp(activeItem.progress, 0.04, 1) * 100)}%`;
+    fill.style.width = `${Math.round(clamp(activeItem.progress, 0, 1) * 100)}%`;
     track.append(fill);
 
     const sub = doc.createElement('div');
     sub.className = 'sm-hero-sub';
     const subLeft = doc.createElement('span');
-    if (activeItem.primaryTrigger === 'traffic' || (!activeItem.validDate && activeItem.traffic)) {
-      subLeft.textContent = activeItem.traffic?.text || '流量使用进度';
+    if (activeItem.kind === 'subscription') {
+      if (activeItem.traffic?.usedPercent !== null && activeItem.traffic?.usedPercent !== undefined) {
+        subLeft.textContent = '流量使用进度';
+      } else if (activeItem.traffic?.text) {
+        subLeft.textContent = activeItem.traffic.text;
+      } else if (activeItem.subscription?.lastSyncOk === false) {
+        subLeft.textContent = '订阅同步失败';
+      } else {
+        subLeft.textContent = '等待同步流量';
+      }
     } else if (activeItem.primaryTrigger === 'ai' || (!activeItem.validDate && activeItem.kind === 'ai')) {
       subLeft.textContent = activeItem.ai?.text || `${activeItem.aiProviderLabel || 'AI'} 状态`;
-    } else if (!activeItem.validDate && activeItem.kind === 'subscription') {
-      subLeft.textContent = activeItem.subscription?.neverExpires ? '不限时套餐' : '订阅状态';
     } else {
       subLeft.textContent = activeItem.cycleMonths > 0 ? '周期进度' : '临期窗口进度';
     }
     const subRight = doc.createElement('span');
-    subRight.textContent = `${Math.round(clamp(activeItem.progress, 0, 1) * 100)}%`;
+    if (
+      activeItem.kind === 'subscription' &&
+      (activeItem.traffic?.usedPercent === null || activeItem.traffic?.usedPercent === undefined)
+    ) {
+      subRight.textContent = '--';
+    } else {
+      subRight.textContent = `${Math.round(clamp(activeItem.progress, 0, 1) * 100)}%`;
+    }
     sub.append(subLeft, subRight);
 
     hero.append(heroRow, track, sub);
@@ -5025,15 +5038,6 @@ export function createMonitorFrontend() {
       }
       tHead.append(tTitle, tRem);
       panel.append(tHead);
-
-      if (tr.usedPercent !== null) {
-        const tTrack = doc.createElement('div');
-        tTrack.className = 'sm-console-traffic-bar';
-        const tFill = doc.createElement('i');
-        tFill.style.width = `${Math.round(clamp(tr.usedPercent, 0, 100))}%`;
-        tTrack.append(tFill);
-        panel.append(tTrack);
-      }
 
       const tSub = doc.createElement('div');
       tSub.className = 'sm-traffic-sub';
