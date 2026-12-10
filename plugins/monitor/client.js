@@ -65,7 +65,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.5.0',
+  version: '1.5.1',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -2042,23 +2042,6 @@ const STAGE_CSS = `
   word-break: break-word;
 }
 
-.sm-console-traffic {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 7px 10px;
-  border-radius: 10px;
-  background: var(--sm-input-bg);
-}
-.sm-console-traffic-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
 .sm-console-traffic-bar {
   width: 100%;
   height: 5px;
@@ -2072,12 +2055,6 @@ const STAGE_CSS = `
   border-radius: inherit;
   background: var(--tone, var(--sm-accent));
   transition: width 0.35s var(--sm-spring);
-}
-.sm-console-sync-err {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--sm-warning);
-  word-break: break-word;
 }
 
 /* AI Provider Balance & Quota Panels */
@@ -2228,46 +2205,166 @@ const STAGE_CSS = `
   margin-top: 2px;
 }
 
-/* Overview List Mode inside Stage Card */
+/* Unified Overview List inside Console Modal */
 .sm-overview-list {
   display: flex;
   flex-direction: column;
+  gap: 7px;
+}
+.sm-list-section-head {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--sm-muted);
+  padding: 6px 2px 2px;
+}
+.sm-list-section-head::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--sm-border);
+}
+.sm-list-section-head.is-disabled {
+  margin-top: 4px;
+  opacity: 0.85;
+}
+.sm-list-section-head.is-disabled::after {
+  background: transparent;
+  border-top: 1px dashed color-mix(in srgb, var(--sm-muted) 38%, transparent);
 }
 .sm-overview-row {
-  appearance: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 13px;
+  overflow: hidden;
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.2s var(--sm-spring);
+}
+.sm-overview-row[data-enabled="true"] {
   border: 1px solid var(--sm-border);
   background: var(--sm-pill-bg);
-  border-radius: 12px;
-  padding: 10px 12px;
+}
+.sm-overview-row[data-enabled="true"]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--tone, var(--sm-accent));
+}
+.sm-overview-row[data-enabled="true"]:hover {
+  border-color: color-mix(in srgb, var(--tone, var(--sm-accent)) 65%, var(--sm-border));
+  background: var(--sm-pill-bg-hover);
+  transform: translateY(-1px);
+}
+.sm-overview-row[data-enabled="false"] {
+  border: 1px dashed color-mix(in srgb, var(--sm-muted) 42%, transparent);
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 7px,
+    color-mix(in srgb, var(--sm-muted) 4.5%, transparent) 7px,
+    color-mix(in srgb, var(--sm-muted) 4.5%, transparent) 14px
+  );
+}
+.sm-overview-row[data-enabled="false"]:hover {
+  border-color: color-mix(in srgb, var(--sm-muted) 65%, transparent);
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 7px,
+    color-mix(in srgb, var(--sm-muted) 7%, transparent) 7px,
+    color-mix(in srgb, var(--sm-muted) 7%, transparent) 14px
+  );
+}
+.sm-overview-hit {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  padding: 10px 4px 10px 14px;
+  border: none;
+  background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.18s ease, transform 0.2s var(--sm-spring);
+  outline: none;
 }
-.sm-overview-row:hover {
-  border-color: var(--tone, var(--sm-accent));
-  transform: translateY(-1px);
+.sm-overview-hit:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--sm-accent);
+  border-radius: 11px;
+}
+.sm-overview-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.sm-overview-row[data-enabled="false"] .sm-dot {
+  background: transparent;
+  border: 1.5px solid color-mix(in srgb, var(--sm-muted) 70%, transparent);
+  box-shadow: none;
 }
 .sm-overview-main {
   min-width: 0;
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sm-overview-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 .sm-overview-name {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
+  color: var(--sm-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sm-overview-row[data-enabled="false"] .sm-overview-name {
+  color: var(--sm-muted);
+  font-weight: 500;
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--sm-muted) 65%, transparent);
+}
+.sm-overview-tag {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--sm-input-bg);
+  color: var(--sm-muted);
+  border: 1px solid var(--sm-border);
+}
+.sm-overview-row[data-enabled="false"] .sm-overview-tag {
+  opacity: 0.68;
+}
 .sm-overview-sub {
   font-size: 11.5px;
   color: var(--sm-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sm-overview-row[data-enabled="false"] .sm-overview-sub {
+  opacity: 0.68;
 }
 .sm-overview-right {
   font-size: 12.5px;
@@ -2275,6 +2372,88 @@ const STAGE_CSS = `
   font-variant-numeric: tabular-nums;
   color: var(--tone, var(--sm-fg));
   flex: none;
+  white-space: nowrap;
+}
+.sm-disabled-badge {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--sm-muted);
+  background: var(--sm-input-bg);
+  border: 1px dashed color-mix(in srgb, var(--sm-muted) 48%, transparent);
+  white-space: nowrap;
+}
+.sm-overview-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 10px;
+  flex: none;
+}
+.sm-row-switch {
+  appearance: none;
+  position: relative;
+  width: 32px;
+  height: 18px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--sm-muted) 42%, transparent);
+  background: color-mix(in srgb, var(--sm-muted) 22%, transparent);
+  cursor: pointer;
+  flex: none;
+  transition: background 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
+}
+.sm-row-switch.is-on {
+  border-color: color-mix(in srgb, var(--sm-ok) 75%, transparent);
+  background: var(--sm-ok);
+}
+.sm-row-switch:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.sm-row-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s var(--sm-spring);
+}
+.sm-row-switch.is-on .sm-row-switch-thumb {
+  transform: translateX(14px);
+}
+.sm-row-act-btn {
+  appearance: none;
+  border: 1px solid var(--sm-border);
+  background: var(--sm-input-bg);
+  color: var(--sm-muted);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+.sm-row-act-btn:hover {
+  color: var(--sm-fg);
+  border-color: var(--sm-accent);
+  background: var(--sm-pill-bg-hover);
+}
+.sm-row-act-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.sm-pill.is-disabled {
+  border: 1px dashed color-mix(in srgb, var(--sm-muted) 52%, transparent);
+  background: transparent;
+  color: var(--sm-muted);
 }
 
 /* Footer Actions */
@@ -2387,9 +2566,9 @@ const STAGE_CSS = `
 
 .sm-console-dialog {
   box-sizing: border-box;
-  width: min(760px, 100%);
-  max-height: min(86vh, 720px);
-  max-height: min(86dvh, 720px);
+  width: min(660px, 100%);
+  max-height: min(86vh, 740px);
+  max-height: min(86dvh, 740px);
   display: flex;
   flex-direction: column;
   border-radius: 22px;
@@ -2445,32 +2624,37 @@ const STAGE_CSS = `
 
 .sm-console-toolbar {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  flex-wrap: wrap;
 }
 .sm-notify-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 14px;
+  gap: 8px 12px;
   flex-wrap: wrap;
-  padding: 10px 12px;
-  border-radius: 14px;
+  padding: 8px 12px;
+  border-radius: 12px;
   border: 1px solid var(--sm-border);
   background: var(--sm-pill-bg);
+}
+.sm-notify-bar[data-state="warn"] {
+  border-color: color-mix(in srgb, var(--sm-warning) 40%, transparent);
 }
 .sm-notify-status {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
+  gap: 7px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--sm-fg);
   min-width: 0;
 }
 .sm-notify-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 999px;
   flex: none;
   background: var(--sm-muted);
@@ -2489,26 +2673,26 @@ const STAGE_CSS = `
 .sm-notify-controls {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
   margin-left: auto;
 }
 .sm-notify-select-label {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--sm-muted);
   font-weight: 600;
   white-space: nowrap;
 }
 .sm-notify-select {
-  padding: 5px 10px;
-  font-size: 12px;
-  border-radius: 9px;
-  max-width: 240px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  border-radius: 8px;
+  max-width: 210px;
 }
 .sm-filter-pills {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 .sm-filter-pill {
@@ -2517,9 +2701,9 @@ const STAGE_CSS = `
   background: transparent;
   color: var(--sm-muted);
   border-radius: 999px;
-  padding: 4px 10px;
+  padding: 3px 9px;
   font: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.18s ease;
@@ -2527,6 +2711,9 @@ const STAGE_CSS = `
 .sm-filter-pill:hover {
   color: var(--sm-fg);
   border-color: var(--sm-border-hover);
+}
+.sm-filter-pill.is-zero:not(.is-active) {
+  opacity: 0.56;
 }
 .sm-filter-pill.is-active {
   background: color-mix(in srgb, var(--sm-accent) 18%, transparent);
@@ -2538,7 +2725,8 @@ const STAGE_CSS = `
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex: 1 1 180px;
+  min-width: 160px;
 }
 .sm-input,
 .sm-select,
@@ -2563,96 +2751,16 @@ const STAGE_CSS = `
 }
 .sm-search-input {
   flex: 1;
-  min-width: 180px;
+  min-width: 150px;
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 9px;
 }
 .sm-textarea {
   resize: vertical;
   min-height: 62px;
 }
 
-.sm-console-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.sm-console-item {
-  border: 1px solid var(--sm-border);
-  background: var(--sm-pill-bg);
-  border-radius: 14px;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  transition: border-color 0.18s ease;
-}
-.sm-console-item:hover {
-  border-color: var(--sm-border-hover);
-}
-.sm-console-item-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-.sm-console-item-title-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-  min-width: 0;
-  flex: 1;
-}
-.sm-console-item-name {
-  font-size: 14px;
-  font-weight: 700;
-  word-break: break-word;
-}
-.sm-console-item-countdown {
-  font-size: 13px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--tone, var(--sm-fg));
-  flex: none;
-  white-space: nowrap;
-}
-.sm-console-item-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  font-size: 12px;
-  color: var(--sm-muted);
-}
-.sm-console-item-meta .is-warn {
-  color: var(--sm-warning);
-  font-weight: 600;
-}
-.sm-console-secret-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: 10px;
-  background: var(--sm-input-bg);
-  border: 1px solid var(--sm-border);
-  font-size: 12px;
-}
-.sm-console-secret-label {
-  color: var(--sm-muted);
-  flex: none;
-  font-weight: 600;
-}
-.sm-console-secret-val {
-  flex: 1;
-  min-width: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--sm-fg);
-  word-break: break-all;
-  user-select: text;
-  -webkit-user-select: text;
-}
 .sm-copy-btn {
   appearance: none;
   border: 1px solid var(--sm-border);
@@ -2671,19 +2779,73 @@ const STAGE_CSS = `
   color: var(--sm-fg);
   border-color: var(--sm-accent);
 }
-.sm-console-item-note {
-  font-size: 12px;
-  color: var(--sm-muted);
-  white-space: pre-wrap;
-  word-break: break-word;
-  padding-top: 2px;
+
+/* Detail View inside Console Modal */
+.sm-detail-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
-.sm-console-item-actions {
+.sm-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sm-detail-head-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.sm-detail-title-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding-top: 2px;
+}
+.sm-detail-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--sm-fg);
+  word-break: break-word;
+}
+.sm-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+.sm-disabled-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px dashed color-mix(in srgb, var(--sm-muted) 48%, transparent);
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 8px,
+    color-mix(in srgb, var(--sm-muted) 5%, transparent) 8px,
+    color-mix(in srgb, var(--sm-muted) 5%, transparent) 16px
+  );
+  font-size: 12px;
+  color: var(--sm-muted);
+}
+.sm-detail-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--sm-border);
 }
 
 /* Editor View inside Console Modal */
@@ -2940,6 +3102,25 @@ const STAGE_CSS = `
     max-width: none;
     flex: 1;
   }
+  .sm-console-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .sm-filter-inputs {
+    flex: none;
+    width: 100%;
+  }
+  .sm-overview-hit {
+    padding: 9px 4px 9px 12px;
+    gap: 8px;
+  }
+  .sm-overview-actions {
+    padding-right: 8px;
+    gap: 5px;
+  }
+  .sm-detail-actions {
+    align-items: stretch;
+  }
 }
 
 @media (hover: none), (pointer: coarse) {
@@ -2967,6 +3148,9 @@ const STAGE_CSS = `
   .sm-thumb-bar > i,
   .sm-console-traffic-bar > i,
   .sm-overview-row,
+  .sm-row-switch,
+  .sm-row-switch-thumb,
+  .sm-row-act-btn,
   .sm-channel-pill,
   .sm-kind-btn,
   .sm-btn {
@@ -3002,7 +3186,6 @@ export function createMonitorFrontend() {
   let currentHostTheme = 'light';
   let stagedSlotId = null;
   let stagedItemId = null;
-  let overviewMode = false;
   let peekVisible = false;
   let peekPinned = false;
   let peekTimer = null;
@@ -3024,6 +3207,8 @@ export function createMonitorFrontend() {
   // Monitoring Console Modal state
   let consoleOpen = false;
   let consoleView = 'list';
+  let consoleDetailId = null;
+  let consoleReturnToDetailId = null;
   let consoleEditingId = null;
   let consoleDraft = null;
   let consoleFilterStatus = 'all';
@@ -3034,6 +3219,7 @@ export function createMonitorFrontend() {
   let consoleSyncBusy = false;
   let consoleAiSyncBusy = false;
   let consoleExtSyncBusy = false;
+  let consoleSyncAllBusy = false;
   let consoleParseBusy = false;
   let consoleParsePreview = null;
   let consoleDefaultProfileBusy = false;
@@ -3663,7 +3849,6 @@ export function createMonitorFrontend() {
       peekVisible = false;
       stagedSlotId = null;
       stagedItemId = null;
-      overviewMode = false;
       lastClickRect = null;
       render();
       return;
@@ -3677,7 +3862,6 @@ export function createMonitorFrontend() {
       peekVisible = false;
       stagedSlotId = null;
       stagedItemId = null;
-      overviewMode = false;
       lastClickRect = null;
       render();
     };
@@ -3727,7 +3911,24 @@ export function createMonitorFrontend() {
     consoleBodyEl.scrollLeft = 0;
   }
 
-  function openConsole({ view = 'list', item = null } = {}) {
+  function exitEditorView({ savedItemId = null } = {}) {
+    clearConfirmDelete();
+    const targetDetailId = consoleReturnToDetailId ? savedItemId || consoleReturnToDetailId : null;
+    consoleEditingId = null;
+    consoleDraft = null;
+    consoleError = '';
+    consoleParsePreview = null;
+    consoleReturnToDetailId = null;
+    if (targetDetailId) {
+      consoleView = 'detail';
+      consoleDetailId = targetDetailId;
+    } else {
+      consoleView = 'list';
+      consoleDetailId = null;
+    }
+  }
+
+  function openConsole({ view = 'list', item = null, returnToDetailId = null } = {}) {
     const wasHidden = !consoleOpen;
     cancelConsoleClosing();
     clearPeekTimer();
@@ -3740,11 +3941,22 @@ export function createMonitorFrontend() {
     consoleError = '';
     consoleParsePreview = null;
     consoleOpen = true;
-    consoleView = view === 'editor' ? 'editor' : 'list';
-    if (consoleView === 'editor') {
+    if (view === 'editor') {
+      consoleView = 'editor';
       consoleEditingId = item?.id || null;
       consoleDraft = emptyDraft(item);
+      consoleReturnToDetailId = returnToDetailId || null;
+      consoleDetailId = null;
+    } else if (view === 'detail' && item?.id) {
+      consoleView = 'detail';
+      consoleDetailId = item.id;
+      consoleReturnToDetailId = null;
+      consoleEditingId = null;
+      consoleDraft = null;
     } else {
+      consoleView = 'list';
+      consoleDetailId = null;
+      consoleReturnToDetailId = null;
       consoleEditingId = null;
       consoleDraft = null;
     }
@@ -3786,6 +3998,8 @@ export function createMonitorFrontend() {
       clearConfirmDelete();
       consoleOpen = false;
       consoleView = 'list';
+      consoleDetailId = null;
+      consoleReturnToDetailId = null;
       consoleEditingId = null;
       consoleDraft = null;
       consoleError = '';
@@ -3834,14 +4048,8 @@ export function createMonitorFrontend() {
   function selectSlot(slot, thumbEl) {
     const wasClosing = Boolean(closeAnim || closeTimer);
     cancelClosing();
-    if (!wasClosing && stagedSlotId === slot.id && !overviewMode) {
+    if (!wasClosing && stagedSlotId === slot.id) {
       closeStage();
-      return;
-    }
-    if (!wasClosing && stagedSlotId === slot.id && overviewMode) {
-      overviewMode = false;
-      render();
-      animateStageContentShift();
       return;
     }
     if (!wasClosing && stagedSlotId !== null && stagedSlotId !== slot.id) {
@@ -3851,7 +4059,6 @@ export function createMonitorFrontend() {
     lastClickRect = sourceRect;
     stagedSlotId = slot.id;
     stagedItemId = slot.lead.id;
-    overviewMode = false;
     render();
     animateStageEntrance(sourceRect);
   }
@@ -3971,13 +4178,9 @@ export function createMonitorFrontend() {
         return;
       }
       if (data.summary) applySummaryResponse(data.summary);
+      const savedId = data.item?.id || validated.payload?.id || consoleEditingId || null;
       consoleBusy = false;
-      consoleView = 'list';
-      consoleEditingId = null;
-      consoleDraft = null;
-      consoleError = '';
-      consoleParsePreview = null;
-      clearConfirmDelete();
+      exitEditorView({ savedItemId: savedId });
       currentCtx.toast?.(data.message || '监控项已保存', 'success');
       render();
     } catch (error) {
@@ -4021,6 +4224,8 @@ export function createMonitorFrontend() {
       }
       consoleBusy = false;
       consoleView = 'list';
+      consoleDetailId = null;
+      consoleReturnToDetailId = null;
       consoleEditingId = null;
       consoleDraft = null;
       consoleError = '';
@@ -4274,6 +4479,68 @@ export function createMonitorFrontend() {
     } finally {
       if (id) syncingId = null;
       else consoleExtSyncBusy = false;
+      if (active) {
+        renderStageOnlyIfOpen();
+        if (consoleOpen) renderConsole({ preserveEditor: true });
+      }
+    }
+  }
+
+  async function syncAllSources() {
+    if (consoleSyncAllBusy || consoleSyncBusy || consoleAiSyncBusy || consoleExtSyncBusy || syncingId) return;
+    if (!currentCtx?.backend?.request) {
+      currentCtx?.toast?.('当前环境未连接监控后端服务', 'error');
+      return;
+    }
+    const evaluated = getEvaluated();
+    const routes = [];
+    if (evaluated.counts.subscriptions > 0) routes.push({ route: 'subscriptions/sync', label: '订阅' });
+    if (evaluated.counts.ai > 0) routes.push({ route: 'ai/sync', label: 'AI' });
+    if (
+      Array.isArray(backendSummary?.externalSources) &&
+      backendSummary.externalSources.some(src => src.canSync)
+    ) {
+      routes.push({ route: 'external/sync', label: '外部监控' });
+    }
+    if (routes.length === 0) return;
+
+    consoleSyncAllBusy = true;
+    renderStageOnlyIfOpen();
+    if (consoleOpen) renderConsole({ preserveEditor: true });
+
+    const messages = [];
+    let hasError = false;
+    let hasWarn = false;
+    try {
+      for (const entry of routes) {
+        if (!active) return;
+        try {
+          const response = await currentCtx.backend.request(entry.route, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({}),
+            ...(abortController ? { signal: abortController.signal } : {}),
+          });
+          if (!active) return;
+          const data = await response.json().catch(() => null);
+          if (data?.summary) applySummaryResponse(data.summary);
+          const ok = Boolean(response.ok && data?.ok);
+          if (!ok) hasError = true;
+          else if (data?.tone === 'warn') hasWarn = true;
+          messages.push(data?.message || data?.error || `${entry.label}${ok ? '同步完成' : '同步失败'}`);
+        } catch (error) {
+          hasError = true;
+          messages.push(
+            `${entry.label}同步失败${error instanceof Error && error.message ? `：${error.message}` : ''}`,
+          );
+        }
+      }
+      if (!active) return;
+      const tone = hasError ? 'error' : hasWarn ? 'warn' : 'success';
+      currentCtx.toast?.(messages.join('；'), tone);
+      render();
+    } finally {
+      consoleSyncAllBusy = false;
       if (active) {
         renderStageOnlyIfOpen();
         if (consoleOpen) renderConsole({ preserveEditor: true });
@@ -4896,6 +5163,348 @@ export function createMonitorFrontend() {
     return panel;
   }
 
+  function renderItemDetailBody(doc, container, item) {
+    // Hero Countdown
+    const hero = doc.createElement('div');
+    hero.className = 'sm-hero';
+    const countInfo = countdownParts(item);
+    const heroRow = doc.createElement('div');
+    heroRow.className = 'sm-hero-row';
+
+    const countWrap = doc.createElement('div');
+    countWrap.className = 'sm-hero-count';
+    const numEl = doc.createElement('span');
+    numEl.className = 'sm-hero-num';
+    numEl.textContent = countInfo.num;
+    countWrap.append(numEl);
+    if (countInfo.unit) {
+      const unitEl = doc.createElement('span');
+      unitEl.className = 'sm-hero-unit';
+      unitEl.textContent = countInfo.unit;
+      countWrap.append(unitEl);
+    }
+
+    const statusLine = doc.createElement('span');
+    statusLine.className = 'sm-hero-status';
+    statusLine.textContent = item.statusText;
+    heroRow.append(countWrap, statusLine);
+
+    const track = doc.createElement('div');
+    track.className = 'sm-progress-track';
+    const fill = doc.createElement('div');
+    fill.className = 'sm-progress-fill';
+    fill.style.width = `${Math.round(clamp(item.progress, 0, 1) * 100)}%`;
+    track.append(fill);
+
+    const sub = doc.createElement('div');
+    sub.className = 'sm-hero-sub';
+    const subLeft = doc.createElement('span');
+    if (item.progressLabel) {
+      subLeft.textContent = item.progressLabel;
+    } else if (item.kind === 'subscription') {
+      if (item.traffic?.usedPercent !== null && item.traffic?.usedPercent !== undefined) {
+        subLeft.textContent = '流量使用进度';
+      } else if (item.traffic?.text) {
+        subLeft.textContent = item.traffic.text;
+      } else if (item.subscription?.lastSyncOk === false) {
+        subLeft.textContent = '订阅同步失败';
+      } else {
+        subLeft.textContent = '等待同步流量';
+      }
+    } else if (item.primaryTrigger === 'ai' || (!item.validDate && item.kind === 'ai')) {
+      subLeft.textContent = item.ai?.text || `${item.aiProviderLabel || 'AI'} 状态`;
+    } else if (item.primaryTrigger === 'custom' || ((item.isCustomKind || item.external) && !item.validDate)) {
+      subLeft.textContent = item.hero?.compact || item.statusText;
+    } else {
+      subLeft.textContent = item.cycleMonths > 0 ? '周期进度' : '临期窗口进度';
+    }
+    const subRight = doc.createElement('span');
+    if (item.progressValueText) {
+      subRight.textContent = item.progressValueText;
+    } else if (
+      item.kind === 'subscription' &&
+      (item.traffic?.usedPercent === null || item.traffic?.usedPercent === undefined)
+    ) {
+      subRight.textContent = '--';
+    } else {
+      subRight.textContent = `${Math.round(clamp(item.progress, 0, 1) * 100)}%`;
+    }
+    sub.append(subLeft, subRight);
+
+    hero.append(heroRow, track, sub);
+    container.append(hero);
+
+    // Subscription Traffic Panel & Sync Status
+    if (item.kind === 'subscription' && item.traffic) {
+      const tr = item.traffic;
+      const panel = doc.createElement('div');
+      panel.className = 'sm-traffic-panel';
+      if (tr.status === 'exhausted' || tr.status === 'critical') panel.dataset.status = 'critical';
+      else if (tr.status === 'warning') panel.dataset.status = 'warning';
+      else panel.dataset.status = 'normal';
+
+      const tHead = doc.createElement('div');
+      tHead.className = 'sm-traffic-head';
+      const tTitle = doc.createElement('span');
+      tTitle.className = 'sm-traffic-title';
+      tTitle.textContent =
+        tr.total !== null && tr.total > 0 && tr.used !== null
+          ? `流量：${formatBytes(tr.used)} / ${formatBytes(tr.total)}`
+          : tr.text || '流量统计';
+      const tRem = doc.createElement('span');
+      tRem.className = 'sm-traffic-rem';
+      if (tr.total !== null && tr.total > 0 && tr.used !== null) {
+        const remBytes = tr.remaining ?? Math.max(0, tr.total - tr.used);
+        tRem.textContent =
+          tr.used >= tr.total
+            ? '已用尽'
+            : `剩余 ${formatBytes(remBytes)} (${Math.round(tr.remainingPercent ?? 0)}%)`;
+      } else {
+        tRem.textContent = tr.compactText || '';
+      }
+      tHead.append(tTitle, tRem);
+      panel.append(tHead);
+
+      const tSub = doc.createElement('div');
+      tSub.className = 'sm-traffic-sub';
+      const ulDl = [];
+      if (tr.upload !== null) ulDl.push(`↑ ${formatBytes(tr.upload)}`);
+      if (tr.download !== null) ulDl.push(`↓ ${formatBytes(tr.download)}`);
+      const leftSpan = doc.createElement('span');
+      leftSpan.textContent = ulDl.length > 0 ? ulDl.join(' · ') : item.subscriptionHost || '';
+      const rightSpan = doc.createElement('span');
+      const syncShort = formatDateTimeShort(item.subscription?.lastSyncAt);
+      rightSpan.textContent = syncShort ? `同步于 ${syncShort}` : '尚未同步';
+      tSub.append(leftSpan, rightSpan);
+      panel.append(tSub);
+
+      container.append(panel);
+    }
+
+    if (item.kind === 'subscription' && item.subscription?.lastSyncOk === false) {
+      const warnEl = doc.createElement('div');
+      warnEl.className = 'sm-sync-warn';
+      const fails = item.subscription.consecutiveFailures || 1;
+      warnEl.textContent = `最近同步失败（连续 ${fails} 次）：${item.subscription.lastSyncError || '请求失败'}`;
+      container.append(warnEl);
+    }
+
+    if (item.kind === 'ai') {
+      const aiPanel = buildAiDetailPanel(doc, item);
+      if (aiPanel) container.append(aiPanel);
+      if (item.ai?.lastSyncOk === false) {
+        const warnEl = doc.createElement('div');
+        warnEl.className = 'sm-sync-warn';
+        const fails = item.ai.consecutiveFailures || 1;
+        warnEl.textContent = `最近同步失败（连续 ${fails} 次）：${item.ai.lastSyncError || '请求失败'}`;
+        container.append(warnEl);
+      }
+    }
+
+    const metricsPanel = buildMetricsDetailPanel(doc, item);
+    if (metricsPanel) container.append(metricsPanel);
+
+    if (item.kind !== 'subscription' && item.kind !== 'ai' && item.sync?.lastSyncOk === false) {
+      const warnEl = doc.createElement('div');
+      warnEl.className = 'sm-sync-warn';
+      const fails = item.sync.consecutiveFailures || 1;
+      warnEl.textContent = `最近同步失败（连续 ${fails} 次）：${item.sync.lastSyncError || '同步失败'}`;
+      container.append(warnEl);
+    }
+
+    // Metadata Grid
+    const notifyState = getNotifyState();
+    const chDesc = describeItemChannels(item, notifyState);
+    const grid = doc.createElement('div');
+    grid.className = 'sm-meta-grid';
+    const expireDisplay =
+      item.expireDate ||
+      (item.kind === 'subscription' && item.subscription?.neverExpires ? '长期有效（不限时）' : '未设置');
+    const aiThresholdDisplay =
+      item.aiMode === 'quota'
+        ? `${(item.aiQuotaRemindPercents || DEFAULT_AI_QUOTA_REMIND_PERCENTS).join('%, ')}%`
+        : `${(item.aiBalanceRemindThresholds || DEFAULT_AI_BALANCE_REMIND_THRESHOLDS).join(', ')}`;
+    const showGenericExpire = !item.external || Boolean(item.expireDate) || item.subscription?.neverExpires;
+    const showGenericCycle = !item.external || item.cycleMonths > 0;
+    const showGenericPrice = !item.external || Boolean(item.price);
+    const cells = [
+      ...(showGenericExpire ? [{ label: '到期日期', value: expireDisplay }] : []),
+      ...(showGenericCycle ? [{ label: '续费周期', value: item.cycleLabel }] : []),
+      ...(showGenericPrice ? [{ label: '费用', value: item.price || '未填写' }] : []),
+      ...(showGenericExpire
+        ? [{ label: '提醒阈值', value: item.usesDefaultRemindDays ? '默认' : `${item.remindDays.join(', ')} 天` }]
+        : []),
+      ...(item.kind === 'subscription'
+        ? [
+            {
+              label: '流量预警',
+              value: `${(item.trafficRemindPercents || DEFAULT_TRAFFIC_REMIND_PERCENTS).join('%, ')}%`,
+            },
+            ...(item.subscriptionUrl || !item.external
+              ? [{ label: '订阅来源', value: item.subscriptionHost || '已配置' }]
+              : []),
+            ...(item.subscriptionUrl
+              ? [
+                  {
+                    label: '订阅链接',
+                    value: item.subscriptionUrl,
+                    full: true,
+                    mono: true,
+                    copyValue: item.subscriptionUrl,
+                    copyLabel: '订阅链接',
+                  },
+                ]
+              : []),
+          ]
+        : []),
+      ...(item.kind === 'ai'
+        ? [
+            { label: 'AI 平台', value: item.aiProviderLabel || item.aiProvider },
+            { label: item.aiMode === 'quota' ? '配额预警' : '低余额预警', value: aiThresholdDisplay },
+            ...(item.aiApiKey || !item.external
+              ? [
+                  {
+                    label: 'API Key',
+                    value: item.aiApiKey || item.aiApiKeyMasked || '已配置',
+                    full: true,
+                    mono: true,
+                    copyValue: item.aiApiKey || '',
+                    copyLabel: 'API Key',
+                  },
+                ]
+              : []),
+          ]
+        : []),
+      ...(Array.isArray(item.fields) ? item.fields : []),
+      ...(item.external
+        ? [
+            {
+              label: '来源插件',
+              value: `${item.external.sourceName || item.external.sourceId}${item.external.stale ? '（离线缓存）' : ''}`,
+              warn: Boolean(item.external.stale),
+            },
+          ]
+        : []),
+      { label: '通知渠道', value: chDesc.text, full: true, warn: chDesc.missing },
+    ];
+    for (const entry of cells) {
+      const cell = doc.createElement('div');
+      cell.className = `sm-meta-cell${entry.full ? ' is-full' : ''}`;
+      if (entry.copyValue) {
+        const headRow = doc.createElement('div');
+        headRow.className = 'sm-meta-head';
+        const label = doc.createElement('span');
+        label.className = 'sm-meta-label';
+        label.textContent = entry.label;
+        const copyBtn = doc.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'sm-copy-btn';
+        copyBtn.textContent = '复制';
+        copyBtn.addEventListener('click', () => {
+          void copyToClipboard(entry.copyValue, entry.copyLabel || entry.label);
+        });
+        headRow.append(label, copyBtn);
+        cell.append(headRow);
+      } else {
+        const label = doc.createElement('span');
+        label.className = 'sm-meta-label';
+        label.textContent = entry.label;
+        cell.append(label);
+      }
+      const val = doc.createElement('span');
+      val.className = `sm-meta-val${entry.mono ? ' is-mono' : ''}`;
+      if (entry.warn) val.dataset.warn = 'true';
+      val.textContent = entry.value;
+      cell.append(val);
+      grid.append(cell);
+    }
+    container.append(grid);
+
+    if (item.note) {
+      const noteEl = doc.createElement('div');
+      noteEl.className = 'sm-note';
+      noteEl.textContent = item.note;
+      container.append(noteEl);
+    }
+
+    return { notifyState };
+  }
+
+  function appendItemPrimaryActions(doc, btnGroup, item, { small = false } = {}) {
+    const btnClass = small ? 'sm-btn sm-btn-sm' : 'sm-btn';
+    const primaryBtnClass = small ? 'sm-btn sm-btn-sm sm-btn-primary' : 'sm-btn sm-btn-primary';
+
+    if (item.external?.canSync) {
+      const syncBtn = doc.createElement('button');
+      syncBtn.type = 'button';
+      syncBtn.className = btnClass;
+      const isSyncing = syncingId === item.id || consoleExtSyncBusy || consoleSyncAllBusy;
+      syncBtn.disabled = Boolean(syncingId) || consoleExtSyncBusy || consoleSyncAllBusy || consoleBusy;
+      syncBtn.textContent = isSyncing ? '同步中…' : '立即同步';
+      syncBtn.addEventListener('click', () => {
+        void syncExternal(item.id);
+      });
+      btnGroup.append(syncBtn);
+    } else if (item.kind === 'subscription' && item.hasSubscriptionUrl) {
+      const syncBtn = doc.createElement('button');
+      syncBtn.type = 'button';
+      syncBtn.className = btnClass;
+      const isSyncing = syncingId === item.id || consoleSyncBusy || consoleSyncAllBusy;
+      syncBtn.disabled = Boolean(syncingId) || consoleSyncBusy || consoleSyncAllBusy || consoleBusy;
+      syncBtn.textContent = isSyncing ? '同步中…' : '立即同步';
+      syncBtn.addEventListener('click', () => {
+        void syncSubscription(item.id);
+      });
+      btnGroup.append(syncBtn);
+    } else if (item.kind === 'ai' && item.hasAiApiKey) {
+      const syncBtn = doc.createElement('button');
+      syncBtn.type = 'button';
+      syncBtn.className = btnClass;
+      const isSyncing = syncingId === item.id || consoleAiSyncBusy || consoleSyncAllBusy;
+      syncBtn.disabled = Boolean(syncingId) || consoleAiSyncBusy || consoleSyncAllBusy || consoleBusy;
+      syncBtn.textContent = isSyncing ? '同步中…' : '立即同步';
+      syncBtn.addEventListener('click', () => {
+        void syncAi(item.id);
+      });
+      btnGroup.append(syncBtn);
+    }
+
+    if (item.renewUrl) {
+      const link = doc.createElement('a');
+      link.className = btnClass;
+      link.href = item.renewUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = item.actionLabel || (item.kind === 'ai' ? '前往控制台 ↗' : '前往续费 ↗');
+      btnGroup.append(link);
+    }
+
+    if (item.external?.sourcePluginId) {
+      const srcBtn = doc.createElement('button');
+      srcBtn.type = 'button';
+      srcBtn.className = btnClass;
+      srcBtn.textContent = '来源设置';
+      srcBtn.disabled = consoleBusy;
+      srcBtn.addEventListener('click', () => {
+        currentCtx?.openSettings?.('plugin-settings', { pluginId: item.external.sourcePluginId });
+      });
+      btnGroup.append(srcBtn);
+    }
+
+    if (!item.external && item.cycleMonths > 0 && item.validDate) {
+      const renewBtn = doc.createElement('button');
+      renewBtn.type = 'button';
+      renewBtn.className = primaryBtnClass;
+      const isBusy = renewingId === item.id;
+      renewBtn.disabled = Boolean(renewingId) || consoleBusy;
+      renewBtn.textContent = isBusy ? '顺延中…' : '已续费 · 顺延下期';
+      renewBtn.addEventListener('click', () => {
+        void renewItem(item);
+      });
+      btnGroup.append(renewBtn);
+    }
+  }
+
   function renderStageCard(slots, evaluated) {
     if (!stageCardEl) return;
     const doc = stageCardEl.ownerDocument;
@@ -4931,7 +5540,7 @@ export function createMonitorFrontend() {
 
     const badges = doc.createElement('div');
     badges.className = 'sm-stage-badges';
-    if (activeItem && !overviewMode) {
+    if (activeItem) {
       const statusPill = doc.createElement('span');
       statusPill.className = 'sm-pill sm-pill-tone';
       const dot = doc.createElement('i');
@@ -4969,23 +5578,19 @@ export function createMonitorFrontend() {
     } else {
       const overviewPill = doc.createElement('span');
       overviewPill.className = 'sm-pill';
-      overviewPill.textContent = overviewMode ? `全部监控（${evaluated.items.length}）` : '到期监控';
+      overviewPill.textContent = '到期监控';
       badges.append(overviewPill);
     }
 
     const title = doc.createElement('h2');
     title.className = 'sm-stage-title';
-    title.textContent = overviewMode
-      ? '监控总览'
-      : activeItem
-        ? activeItem.name
-        : '台前调度 · 到期监控';
+    title.textContent = activeItem ? activeItem.name : '台前调度 · 到期监控';
     titleGroup.append(badges, title);
 
     const tools = doc.createElement('div');
     tools.className = 'sm-stage-tools';
 
-    if (activeItem && !overviewMode) {
+    if (activeItem) {
       const editBtn = doc.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'sm-icon-btn';
@@ -4999,13 +5604,11 @@ export function createMonitorFrontend() {
     if (evaluated.items.length > 0) {
       const allBtn = doc.createElement('button');
       allBtn.type = 'button';
-      allBtn.className = `sm-icon-btn${overviewMode ? ' is-active' : ''}`;
-      allBtn.textContent = overviewMode ? '详情' : '全部';
-      allBtn.title = overviewMode ? '返回当前卡片详情' : '查看全部监控项';
+      allBtn.className = 'sm-icon-btn';
+      allBtn.textContent = '总览';
+      allBtn.title = '打开监控台总览';
       allBtn.addEventListener('click', () => {
-        overviewMode = !overviewMode;
-        renderStageOnlyIfOpen();
-        animateStageContentShift();
+        openConsole({ view: 'list' });
       });
       tools.append(allBtn);
     }
@@ -5042,62 +5645,6 @@ export function createMonitorFrontend() {
     body.className = 'sm-stage-body';
     stageCardEl.append(body);
 
-    // Overview List Mode
-    if (overviewMode) {
-      const listEl = doc.createElement('div');
-      listEl.className = 'sm-overview-list';
-      for (const item of evaluated.items) {
-        const row = doc.createElement('button');
-        row.type = 'button';
-        row.className = 'sm-overview-row';
-        row.dataset.status = item.status;
-
-        const left = doc.createElement('div');
-        left.className = 'sm-overview-main';
-        const rName = doc.createElement('div');
-        rName.className = 'sm-overview-name';
-        rName.textContent = item.name;
-        const rSub = doc.createElement('div');
-        rSub.className = 'sm-overview-sub';
-        const datePart =
-          item.expireDate ||
-          (item.subscription?.neverExpires
-            ? '长期有效'
-            : item.kind === 'ai'
-              ? item.aiProviderLabel || 'AI 订阅'
-              : item.isCustomKind
-                ? item.kindLabel || item.kind
-                : '未设日期');
-        rSub.textContent = [
-          datePart,
-          item.traffic?.compactText || item.ai?.compactText || item.hero?.compact,
-          item.external?.sourceName,
-          !item.external || item.cycleMonths > 0 ? item.cycleLabel : '',
-          item.price,
-        ]
-          .filter(Boolean)
-          .join(' · ');
-        left.append(rName, rSub);
-
-        const right = doc.createElement('span');
-        right.className = 'sm-overview-right';
-        right.textContent = countdownParts(item).compact;
-
-        row.append(left, right);
-        row.addEventListener('click', () => {
-          stagedItemId = item.id;
-          const matchingSlot = slots.find(s => s.items.some(it => it.id === item.id));
-          if (matchingSlot) stagedSlotId = matchingSlot.id;
-          overviewMode = false;
-          render();
-          animateStageContentShift();
-        });
-        listEl.append(row);
-      }
-      body.append(listEl);
-      return;
-    }
-
     // Empty / Disabled State Onboarding
     if (!activeItem) {
       const emptyBox = doc.createElement('div');
@@ -5112,7 +5659,7 @@ export function createMonitorFrontend() {
       const goConsoleBtn = doc.createElement('button');
       goConsoleBtn.type = 'button';
       goConsoleBtn.className = 'sm-btn sm-btn-primary';
-      goConsoleBtn.textContent = '打开监控台添加';
+      goConsoleBtn.textContent = evaluated.counts.total > 0 ? '打开监控台管理' : '打开监控台添加';
       goConsoleBtn.addEventListener('click', () => {
         openConsole({ view: evaluated.counts.total === 0 ? 'editor' : 'list' });
       });
@@ -5153,340 +5700,14 @@ export function createMonitorFrontend() {
       body.append(tabs);
     }
 
-    // Hero Countdown
-    const hero = doc.createElement('div');
-    hero.className = 'sm-hero';
-    const countInfo = countdownParts(activeItem);
-    const heroRow = doc.createElement('div');
-    heroRow.className = 'sm-hero-row';
-
-    const countWrap = doc.createElement('div');
-    countWrap.className = 'sm-hero-count';
-    const numEl = doc.createElement('span');
-    numEl.className = 'sm-hero-num';
-    numEl.textContent = countInfo.num;
-    countWrap.append(numEl);
-    if (countInfo.unit) {
-      const unitEl = doc.createElement('span');
-      unitEl.className = 'sm-hero-unit';
-      unitEl.textContent = countInfo.unit;
-      countWrap.append(unitEl);
-    }
-
-    const statusLine = doc.createElement('span');
-    statusLine.className = 'sm-hero-status';
-    statusLine.textContent = activeItem.statusText;
-    heroRow.append(countWrap, statusLine);
-
-    const track = doc.createElement('div');
-    track.className = 'sm-progress-track';
-    const fill = doc.createElement('div');
-    fill.className = 'sm-progress-fill';
-    fill.style.width = `${Math.round(clamp(activeItem.progress, 0, 1) * 100)}%`;
-    track.append(fill);
-
-    const sub = doc.createElement('div');
-    sub.className = 'sm-hero-sub';
-    const subLeft = doc.createElement('span');
-    if (activeItem.progressLabel) {
-      subLeft.textContent = activeItem.progressLabel;
-    } else if (activeItem.kind === 'subscription') {
-      if (activeItem.traffic?.usedPercent !== null && activeItem.traffic?.usedPercent !== undefined) {
-        subLeft.textContent = '流量使用进度';
-      } else if (activeItem.traffic?.text) {
-        subLeft.textContent = activeItem.traffic.text;
-      } else if (activeItem.subscription?.lastSyncOk === false) {
-        subLeft.textContent = '订阅同步失败';
-      } else {
-        subLeft.textContent = '等待同步流量';
-      }
-    } else if (activeItem.primaryTrigger === 'ai' || (!activeItem.validDate && activeItem.kind === 'ai')) {
-      subLeft.textContent = activeItem.ai?.text || `${activeItem.aiProviderLabel || 'AI'} 状态`;
-    } else if (activeItem.primaryTrigger === 'custom' || ((activeItem.isCustomKind || activeItem.external) && !activeItem.validDate)) {
-      subLeft.textContent = activeItem.hero?.compact || activeItem.statusText;
-    } else {
-      subLeft.textContent = activeItem.cycleMonths > 0 ? '周期进度' : '临期窗口进度';
-    }
-    const subRight = doc.createElement('span');
-    if (activeItem.progressValueText) {
-      subRight.textContent = activeItem.progressValueText;
-    } else if (
-      activeItem.kind === 'subscription' &&
-      (activeItem.traffic?.usedPercent === null || activeItem.traffic?.usedPercent === undefined)
-    ) {
-      subRight.textContent = '--';
-    } else {
-      subRight.textContent = `${Math.round(clamp(activeItem.progress, 0, 1) * 100)}%`;
-    }
-    sub.append(subLeft, subRight);
-
-    hero.append(heroRow, track, sub);
-    body.append(hero);
-
-    // Subscription Traffic Panel & Sync Status
-    if (activeItem.kind === 'subscription' && activeItem.traffic) {
-      const tr = activeItem.traffic;
-      const panel = doc.createElement('div');
-      panel.className = 'sm-traffic-panel';
-      if (tr.status === 'exhausted' || tr.status === 'critical') panel.dataset.status = 'critical';
-      else if (tr.status === 'warning') panel.dataset.status = 'warning';
-      else panel.dataset.status = 'normal';
-
-      const tHead = doc.createElement('div');
-      tHead.className = 'sm-traffic-head';
-      const tTitle = doc.createElement('span');
-      tTitle.className = 'sm-traffic-title';
-      tTitle.textContent =
-        tr.total !== null && tr.total > 0 && tr.used !== null
-          ? `流量：${formatBytes(tr.used)} / ${formatBytes(tr.total)}`
-          : tr.text || '流量统计';
-      const tRem = doc.createElement('span');
-      tRem.className = 'sm-traffic-rem';
-      if (tr.total !== null && tr.total > 0 && tr.used !== null) {
-        const remBytes = tr.remaining ?? Math.max(0, tr.total - tr.used);
-        tRem.textContent =
-          tr.used >= tr.total
-            ? '已用尽'
-            : `剩余 ${formatBytes(remBytes)} (${Math.round(tr.remainingPercent ?? 0)}%)`;
-      } else {
-        tRem.textContent = tr.compactText || '';
-      }
-      tHead.append(tTitle, tRem);
-      panel.append(tHead);
-
-      const tSub = doc.createElement('div');
-      tSub.className = 'sm-traffic-sub';
-      const ulDl = [];
-      if (tr.upload !== null) ulDl.push(`↑ ${formatBytes(tr.upload)}`);
-      if (tr.download !== null) ulDl.push(`↓ ${formatBytes(tr.download)}`);
-      const leftSpan = doc.createElement('span');
-      leftSpan.textContent = ulDl.length > 0 ? ulDl.join(' · ') : activeItem.subscriptionHost || '';
-      const rightSpan = doc.createElement('span');
-      const syncShort = formatDateTimeShort(activeItem.subscription?.lastSyncAt);
-      rightSpan.textContent = syncShort ? `同步于 ${syncShort}` : '尚未同步';
-      tSub.append(leftSpan, rightSpan);
-      panel.append(tSub);
-
-      body.append(panel);
-    }
-
-    if (activeItem.kind === 'subscription' && activeItem.subscription?.lastSyncOk === false) {
-      const warnEl = doc.createElement('div');
-      warnEl.className = 'sm-sync-warn';
-      const fails = activeItem.subscription.consecutiveFailures || 1;
-      warnEl.textContent = `最近同步失败（连续 ${fails} 次）：${activeItem.subscription.lastSyncError || '请求失败'}`;
-      body.append(warnEl);
-    }
-
-    if (activeItem.kind === 'ai') {
-      const aiPanel = buildAiDetailPanel(doc, activeItem);
-      if (aiPanel) body.append(aiPanel);
-      if (activeItem.ai?.lastSyncOk === false) {
-        const warnEl = doc.createElement('div');
-        warnEl.className = 'sm-sync-warn';
-        const fails = activeItem.ai.consecutiveFailures || 1;
-        warnEl.textContent = `最近同步失败（连续 ${fails} 次）：${activeItem.ai.lastSyncError || '请求失败'}`;
-        body.append(warnEl);
-      }
-    }
-
-    const metricsPanel = buildMetricsDetailPanel(doc, activeItem);
-    if (metricsPanel) body.append(metricsPanel);
-
-    if (activeItem.kind !== 'subscription' && activeItem.kind !== 'ai' && activeItem.sync?.lastSyncOk === false) {
-      const warnEl = doc.createElement('div');
-      warnEl.className = 'sm-sync-warn';
-      const fails = activeItem.sync.consecutiveFailures || 1;
-      warnEl.textContent = `最近同步失败（连续 ${fails} 次）：${activeItem.sync.lastSyncError || '同步失败'}`;
-      body.append(warnEl);
-    }
-
-    // Metadata Grid
-    const notifyState = getNotifyState();
-    const chDesc = describeItemChannels(activeItem, notifyState);
-    const grid = doc.createElement('div');
-    grid.className = 'sm-meta-grid';
-    const expireDisplay =
-      activeItem.expireDate ||
-      (activeItem.kind === 'subscription' && activeItem.subscription?.neverExpires
-        ? '长期有效（不限时）'
-        : '未设置');
-    const aiThresholdDisplay =
-      activeItem.aiMode === 'quota'
-        ? `${(activeItem.aiQuotaRemindPercents || DEFAULT_AI_QUOTA_REMIND_PERCENTS).join('%, ')}%`
-        : `${(activeItem.aiBalanceRemindThresholds || DEFAULT_AI_BALANCE_REMIND_THRESHOLDS).join(', ')}`;
-    const showGenericExpire = !activeItem.external || Boolean(activeItem.expireDate) || activeItem.subscription?.neverExpires;
-    const showGenericCycle = !activeItem.external || activeItem.cycleMonths > 0;
-    const showGenericPrice = !activeItem.external || Boolean(activeItem.price);
-    const cells = [
-      ...(showGenericExpire ? [{ label: '到期日期', value: expireDisplay }] : []),
-      ...(showGenericCycle ? [{ label: '续费周期', value: activeItem.cycleLabel }] : []),
-      ...(showGenericPrice ? [{ label: '费用', value: activeItem.price || '未填写' }] : []),
-      ...(showGenericExpire ? [{ label: '提醒阈值', value: `${activeItem.remindDays.join(', ')} 天` }] : []),
-      ...(activeItem.kind === 'subscription'
-        ? [
-            { label: '流量预警', value: `${(activeItem.trafficRemindPercents || DEFAULT_TRAFFIC_REMIND_PERCENTS).join('%, ')}%` },
-            ...(activeItem.subscriptionUrl || !activeItem.external
-              ? [{ label: '订阅来源', value: activeItem.subscriptionHost || '已配置' }]
-              : []),
-            ...(activeItem.subscriptionUrl
-              ? [
-                  {
-                    label: '订阅链接',
-                    value: activeItem.subscriptionUrl,
-                    full: true,
-                    mono: true,
-                    copyValue: activeItem.subscriptionUrl,
-                    copyLabel: '订阅链接',
-                  },
-                ]
-              : []),
-          ]
-        : []),
-      ...(activeItem.kind === 'ai'
-        ? [
-            { label: 'AI 平台', value: activeItem.aiProviderLabel || activeItem.aiProvider },
-            { label: activeItem.aiMode === 'quota' ? '配额预警' : '低余额预警', value: aiThresholdDisplay },
-            ...(activeItem.aiApiKey || !activeItem.external
-              ? [
-                  {
-                    label: 'API Key',
-                    value: activeItem.aiApiKey || activeItem.aiApiKeyMasked || '已配置',
-                    full: true,
-                    mono: true,
-                    copyValue: activeItem.aiApiKey || '',
-                    copyLabel: 'API Key',
-                  },
-                ]
-              : []),
-          ]
-        : []),
-      ...(Array.isArray(activeItem.fields) ? activeItem.fields : []),
-      ...(activeItem.external
-        ? [
-            {
-              label: '来源插件',
-              value: `${activeItem.external.sourceName || activeItem.external.sourceId}${activeItem.external.stale ? '（离线缓存）' : ''}`,
-              warn: Boolean(activeItem.external.stale),
-            },
-          ]
-        : []),
-      { label: '通知渠道', value: chDesc.text, full: true, warn: chDesc.missing },
-    ];
-    for (const entry of cells) {
-      const cell = doc.createElement('div');
-      cell.className = `sm-meta-cell${entry.full ? ' is-full' : ''}`;
-      if (entry.copyValue) {
-        const headRow = doc.createElement('div');
-        headRow.className = 'sm-meta-head';
-        const label = doc.createElement('span');
-        label.className = 'sm-meta-label';
-        label.textContent = entry.label;
-        const copyBtn = doc.createElement('button');
-        copyBtn.type = 'button';
-        copyBtn.className = 'sm-copy-btn';
-        copyBtn.textContent = '复制';
-        copyBtn.addEventListener('click', () => {
-          void copyToClipboard(entry.copyValue, entry.copyLabel || entry.label);
-        });
-        headRow.append(label, copyBtn);
-        cell.append(headRow);
-      } else {
-        const label = doc.createElement('span');
-        label.className = 'sm-meta-label';
-        label.textContent = entry.label;
-        cell.append(label);
-      }
-      const val = doc.createElement('span');
-      val.className = `sm-meta-val${entry.mono ? ' is-mono' : ''}`;
-      if (entry.warn) val.dataset.warn = 'true';
-      val.textContent = entry.value;
-      cell.append(val);
-      grid.append(cell);
-    }
-    body.append(grid);
-
-    if (activeItem.note) {
-      const noteEl = doc.createElement('div');
-      noteEl.className = 'sm-note';
-      noteEl.textContent = activeItem.note;
-      body.append(noteEl);
-    }
+    const { notifyState } = renderItemDetailBody(doc, body, activeItem);
 
     // Footer Actions
     const foot = doc.createElement('div');
     foot.className = 'sm-stage-foot';
     const btnGroup = doc.createElement('div');
     btnGroup.className = 'sm-btn-group';
-
-    if (activeItem.external?.canSync) {
-      const syncBtn = doc.createElement('button');
-      syncBtn.type = 'button';
-      syncBtn.className = 'sm-btn';
-      const isSyncing = syncingId === activeItem.id || consoleExtSyncBusy;
-      syncBtn.disabled = Boolean(syncingId) || consoleExtSyncBusy;
-      syncBtn.textContent = isSyncing ? '同步中…' : '立即同步';
-      syncBtn.addEventListener('click', () => {
-        void syncExternal(activeItem.id);
-      });
-      btnGroup.append(syncBtn);
-    } else if (activeItem.kind === 'subscription' && activeItem.hasSubscriptionUrl) {
-      const syncBtn = doc.createElement('button');
-      syncBtn.type = 'button';
-      syncBtn.className = 'sm-btn';
-      const isSyncing = syncingId === activeItem.id || consoleSyncBusy;
-      syncBtn.disabled = Boolean(syncingId) || consoleSyncBusy;
-      syncBtn.textContent = isSyncing ? '同步中…' : '立即同步';
-      syncBtn.addEventListener('click', () => {
-        void syncSubscription(activeItem.id);
-      });
-      btnGroup.append(syncBtn);
-    } else if (activeItem.kind === 'ai' && activeItem.hasAiApiKey) {
-      const syncBtn = doc.createElement('button');
-      syncBtn.type = 'button';
-      syncBtn.className = 'sm-btn';
-      const isSyncing = syncingId === activeItem.id || consoleAiSyncBusy;
-      syncBtn.disabled = Boolean(syncingId) || consoleAiSyncBusy;
-      syncBtn.textContent = isSyncing ? '同步中…' : '立即同步';
-      syncBtn.addEventListener('click', () => {
-        void syncAi(activeItem.id);
-      });
-      btnGroup.append(syncBtn);
-    }
-
-    if (activeItem.renewUrl) {
-      const link = doc.createElement('a');
-      link.className = 'sm-btn';
-      link.href = activeItem.renewUrl;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = activeItem.actionLabel || (activeItem.kind === 'ai' ? '前往控制台 ↗' : '前往续费 ↗');
-      btnGroup.append(link);
-    }
-
-    if (activeItem.external?.sourcePluginId) {
-      const srcBtn = doc.createElement('button');
-      srcBtn.type = 'button';
-      srcBtn.className = 'sm-btn';
-      srcBtn.textContent = '来源设置';
-      srcBtn.addEventListener('click', () => {
-        currentCtx?.openSettings?.('plugin-settings', { pluginId: activeItem.external.sourcePluginId });
-      });
-      btnGroup.append(srcBtn);
-    }
-
-    if (!activeItem.external && activeItem.cycleMonths > 0 && activeItem.validDate) {
-      const renewBtn = doc.createElement('button');
-      renewBtn.type = 'button';
-      renewBtn.className = 'sm-btn sm-btn-primary';
-      const isBusy = renewingId === activeItem.id;
-      renewBtn.disabled = Boolean(renewingId);
-      renewBtn.textContent = isBusy ? '顺延中…' : '已续费 · 顺延下期';
-      renewBtn.addEventListener('click', () => {
-        void renewItem(activeItem);
-      });
-      btnGroup.append(renewBtn);
-    }
+    appendItemPrimaryActions(doc, btnGroup, activeItem, { small: false });
 
     const metaInfo = doc.createElement('span');
     metaInfo.className = 'sm-foot-meta';
@@ -5516,12 +5737,19 @@ export function createMonitorFrontend() {
     titleWrap.className = 'sm-console-title-wrap';
     const title = doc.createElement('h2');
     title.className = 'sm-console-title';
-    title.textContent = '到期监控台';
+    title.textContent = '监控台';
 
     const totalPill = doc.createElement('span');
     totalPill.className = 'sm-pill';
     totalPill.textContent = `共 ${evaluated.counts.total} 项`;
     titleWrap.append(title, totalPill);
+
+    if (evaluated.counts.disabled > 0) {
+      const disabledPill = doc.createElement('span');
+      disabledPill.className = 'sm-pill is-disabled';
+      disabledPill.textContent = `停用 ${evaluated.counts.disabled}`;
+      titleWrap.append(disabledPill);
+    }
 
     if (evaluated.counts.urgent > 0) {
       const urgentPill = doc.createElement('span');
@@ -5538,46 +5766,58 @@ export function createMonitorFrontend() {
       const addBtn = doc.createElement('button');
       addBtn.type = 'button';
       addBtn.className = 'sm-btn sm-btn-sm sm-btn-primary';
-      addBtn.textContent = '+ 新建监控项';
+      addBtn.textContent = '+ 新建';
       addBtn.disabled = consoleBusy;
       addBtn.addEventListener('click', () => {
         openConsole({ view: 'editor', item: null });
       });
       actions.append(addBtn);
 
-      if (evaluated.counts.subscriptions > 0) {
+      const hasSub = evaluated.counts.subscriptions > 0;
+      const hasAi = evaluated.counts.ai > 0;
+      const hasExt =
+        Array.isArray(backendSummary?.externalSources) &&
+        backendSummary.externalSources.some(src => src.canSync);
+      const syncSourceCount = (hasSub ? 1 : 0) + (hasAi ? 1 : 0) + (hasExt ? 1 : 0);
+      const anySyncBusy =
+        consoleSyncAllBusy || consoleSyncBusy || consoleAiSyncBusy || consoleExtSyncBusy;
+
+      if (syncSourceCount > 1) {
         const syncAllBtn = doc.createElement('button');
         syncAllBtn.type = 'button';
         syncAllBtn.className = 'sm-icon-btn';
-        syncAllBtn.textContent = consoleSyncBusy ? '同步中…' : '同步订阅';
-        syncAllBtn.disabled = consoleSyncBusy || Boolean(syncingId) || consoleBusy;
+        syncAllBtn.textContent = anySyncBusy ? '同步中…' : '全部同步';
+        syncAllBtn.disabled = anySyncBusy || Boolean(syncingId) || consoleBusy;
         syncAllBtn.addEventListener('click', () => {
-          void syncSubscription('');
+          void syncAllSources();
         });
         actions.append(syncAllBtn);
-      }
-
-      if (evaluated.counts.ai > 0) {
+      } else if (hasSub) {
+        const syncSubBtn = doc.createElement('button');
+        syncSubBtn.type = 'button';
+        syncSubBtn.className = 'sm-icon-btn';
+        syncSubBtn.textContent = anySyncBusy ? '同步中…' : '同步订阅';
+        syncSubBtn.disabled = anySyncBusy || Boolean(syncingId) || consoleBusy;
+        syncSubBtn.addEventListener('click', () => {
+          void syncSubscription('');
+        });
+        actions.append(syncSubBtn);
+      } else if (hasAi) {
         const syncAiBtn = doc.createElement('button');
         syncAiBtn.type = 'button';
         syncAiBtn.className = 'sm-icon-btn';
-        syncAiBtn.textContent = consoleAiSyncBusy ? '同步中…' : '同步 AI';
-        syncAiBtn.disabled = consoleAiSyncBusy || Boolean(syncingId) || consoleBusy;
+        syncAiBtn.textContent = anySyncBusy ? '同步中…' : '同步 AI';
+        syncAiBtn.disabled = anySyncBusy || Boolean(syncingId) || consoleBusy;
         syncAiBtn.addEventListener('click', () => {
           void syncAi('');
         });
         actions.append(syncAiBtn);
-      }
-
-      if (
-        Array.isArray(backendSummary?.externalSources) &&
-        backendSummary.externalSources.some(src => src.canSync)
-      ) {
+      } else if (hasExt) {
         const syncExtBtn = doc.createElement('button');
         syncExtBtn.type = 'button';
         syncExtBtn.className = 'sm-icon-btn';
-        syncExtBtn.textContent = consoleExtSyncBusy ? '同步中…' : '同步外部';
-        syncExtBtn.disabled = consoleExtSyncBusy || Boolean(syncingId) || consoleBusy;
+        syncExtBtn.textContent = anySyncBusy ? '同步中…' : '同步外部';
+        syncExtBtn.disabled = anySyncBusy || Boolean(syncingId) || consoleBusy;
         syncExtBtn.addEventListener('click', () => {
           void syncExternal('');
         });
@@ -5588,7 +5828,8 @@ export function createMonitorFrontend() {
     const checkBtn = doc.createElement('button');
     checkBtn.type = 'button';
     checkBtn.className = 'sm-icon-btn';
-    checkBtn.textContent = consoleCheckBusy ? '巡检中…' : '立即巡检';
+    checkBtn.textContent = consoleCheckBusy ? '巡检中…' : '巡检';
+    checkBtn.title = '立即巡检并推送到期提醒';
     checkBtn.disabled = consoleCheckBusy;
     checkBtn.addEventListener('click', () => {
       void triggerCheckNow();
@@ -5606,7 +5847,7 @@ export function createMonitorFrontend() {
     const settingsBtn = doc.createElement('button');
     settingsBtn.type = 'button';
     settingsBtn.className = 'sm-icon-btn';
-    settingsBtn.textContent = '基础设置';
+    settingsBtn.textContent = '设置';
     settingsBtn.addEventListener('click', () => {
       currentCtx?.openSettings?.('plugin-settings', { pluginId: manifest.id });
     });
@@ -5693,6 +5934,7 @@ export function createMonitorFrontend() {
       }
     }
     dot.dataset.state = state;
+    bar.dataset.state = state;
     statusWrap.append(dot, doc.createTextNode(statusText));
 
     const controls = doc.createElement('div');
@@ -5781,16 +6023,16 @@ export function createMonitorFrontend() {
     const pills = doc.createElement('div');
     pills.className = 'sm-filter-pills';
     const filterSpecs = [
-      ['all', `全部 (${counts.total})`],
-      ['expired', `已过期 (${counts.expired})`],
-      ['urgent', `临期/紧急 (${counts.critical + counts.warning})`],
-      ['normal', `正常 (${counts.normal})`],
-      ['disabled', `已停用 (${counts.disabled})`],
+      ['all', `全部 (${counts.total})`, counts.total],
+      ['expired', `已过期 (${counts.expired})`, counts.expired],
+      ['urgent', `临期/紧急 (${counts.critical + counts.warning})`, counts.critical + counts.warning],
+      ['normal', `正常 (${counts.normal})`, counts.normal],
+      ['disabled', `已停用 (${counts.disabled})`, counts.disabled],
     ];
-    for (const [key, label] of filterSpecs) {
+    for (const [key, label, count] of filterSpecs) {
       const btn = doc.createElement('button');
       btn.type = 'button';
-      btn.className = `sm-filter-pill${consoleFilterStatus === key ? ' is-active' : ''}`;
+      btn.className = `sm-filter-pill${consoleFilterStatus === key ? ' is-active' : ''}${count === 0 ? ' is-zero' : ''}`;
       btn.textContent = label;
       btn.addEventListener('click', () => {
         consoleFilterStatus = key;
@@ -5805,7 +6047,7 @@ export function createMonitorFrontend() {
     const searchInput = doc.createElement('input');
     searchInput.type = 'search';
     searchInput.className = 'sm-input sm-search-input';
-    searchInput.placeholder = '搜索名称、费用或备注…';
+    searchInput.placeholder = '搜索名称、费用、渠道或备注…';
     searchInput.value = consoleSearch;
     searchInput.setAttribute('aria-label', '搜索监控项');
     searchInput.addEventListener('input', () => {
@@ -5817,7 +6059,7 @@ export function createMonitorFrontend() {
     toolbar.append(pills, filterRow);
 
     const listWrap = doc.createElement('div');
-    listWrap.className = 'sm-console-list';
+    listWrap.className = 'sm-overview-list';
     listWrap.dataset.role = 'console-list';
 
     consoleBodyEl.append(notifyBar, toolbar, listWrap);
@@ -5829,6 +6071,133 @@ export function createMonitorFrontend() {
     const listWrap = consoleBodyEl.querySelector?.('[data-role="console-list"]');
     if (!listWrap) return;
     populateConsoleList(listWrap, evaluated.items);
+  }
+
+  function buildOverviewRow(doc, item, notifyState) {
+    const row = doc.createElement('div');
+    row.className = 'sm-overview-row';
+    row.dataset.status = item.status;
+    row.dataset.enabled = item.enabled ? 'true' : 'false';
+    row.dataset.itemId = item.id;
+
+    const hitBtn = doc.createElement('button');
+    hitBtn.type = 'button';
+    hitBtn.className = 'sm-overview-hit';
+    hitBtn.setAttribute('aria-label', `${item.name}，${item.statusText}，点击查看详情`);
+    hitBtn.addEventListener('click', () => {
+      clearConfirmDelete();
+      consoleView = 'detail';
+      consoleDetailId = item.id;
+      renderConsole({ preserveEditor: false, resetScroll: true });
+    });
+
+    const lead = doc.createElement('div');
+    lead.className = 'sm-overview-lead';
+
+    const dot = doc.createElement('i');
+    dot.className = 'sm-dot';
+
+    const main = doc.createElement('div');
+    main.className = 'sm-overview-main';
+
+    const titleLine = doc.createElement('div');
+    titleLine.className = 'sm-overview-title-line';
+
+    const rName = doc.createElement('span');
+    rName.className = 'sm-overview-name';
+    rName.textContent = item.name;
+    titleLine.append(rName);
+
+    let tagText = '';
+    if (item.kind === 'subscription') {
+      tagText = item.subscriptionHost ? `订阅 · ${item.subscriptionHost}` : '节点订阅';
+    } else if (item.kind === 'ai') {
+      tagText = item.aiProviderLabel || item.aiProvider || 'AI';
+    } else if (item.isCustomKind) {
+      tagText = item.kindLabel || item.kind;
+    } else if (item.external) {
+      tagText = item.external.sourceName || item.external.sourceId;
+    }
+    if (tagText) {
+      const tag = doc.createElement('span');
+      tag.className = 'sm-overview-tag';
+      tag.textContent = tagText;
+      titleLine.append(tag);
+    }
+
+    const rSub = doc.createElement('div');
+    rSub.className = 'sm-overview-sub';
+    const datePart =
+      item.expireDate ||
+      (item.subscription?.neverExpires
+        ? '长期有效'
+        : item.kind === 'ai'
+          ? item.aiProviderLabel || 'AI 订阅'
+          : item.isCustomKind
+            ? item.kindLabel || item.kind
+            : '未设日期');
+    const chDesc = describeItemChannels(item, notifyState);
+    const chPart = chDesc.missing
+      ? `渠道异常：${chDesc.text}`
+      : Array.isArray(item.notifyProfiles) && item.notifyProfiles.length > 0
+        ? `渠道：${chDesc.text}`
+        : '';
+    rSub.textContent = [
+      datePart,
+      item.traffic?.compactText || item.ai?.compactText || item.hero?.compact,
+      item.external ? `${item.external.sourceName || item.external.sourceId}${item.external.stale ? '（缓存）' : ''}` : '',
+      !item.external || item.cycleMonths > 0 ? item.cycleLabel : '',
+      item.price,
+      chPart,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    main.append(titleLine, rSub);
+    lead.append(dot, main);
+
+    if (!item.enabled) {
+      const disabledBadge = doc.createElement('span');
+      disabledBadge.className = 'sm-disabled-badge';
+      disabledBadge.textContent = '已停用';
+      hitBtn.append(lead, disabledBadge);
+    } else {
+      const right = doc.createElement('span');
+      right.className = 'sm-overview-right';
+      right.textContent = countdownParts(item).compact;
+      hitBtn.append(lead, right);
+    }
+
+    const actions = doc.createElement('div');
+    actions.className = 'sm-overview-actions';
+
+    const switchBtn = doc.createElement('button');
+    switchBtn.type = 'button';
+    switchBtn.className = `sm-row-switch${item.enabled ? ' is-on' : ''}`;
+    switchBtn.setAttribute('role', 'switch');
+    switchBtn.setAttribute('aria-checked', String(item.enabled));
+    switchBtn.setAttribute('aria-label', item.enabled ? `停用 ${item.name}` : `启用 ${item.name}`);
+    switchBtn.title = item.enabled ? '点击停用' : '点击启用';
+    switchBtn.disabled = consoleBusy;
+    const thumb = doc.createElement('span');
+    thumb.className = 'sm-row-switch-thumb';
+    switchBtn.append(thumb);
+    switchBtn.addEventListener('click', () => {
+      void toggleItemEnabled(item);
+    });
+
+    const editBtn = doc.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'sm-row-act-btn';
+    editBtn.textContent = item.external ? '配置' : '编辑';
+    editBtn.disabled = consoleBusy;
+    editBtn.addEventListener('click', () => {
+      openConsole({ view: 'editor', item });
+    });
+
+    actions.append(switchBtn, editBtn);
+    row.append(hitBtn, actions);
+    return row;
   }
 
   function populateConsoleList(listWrap, allItems) {
@@ -5895,313 +6264,203 @@ export function createMonitorFrontend() {
       return;
     }
 
-    for (const item of filtered) {
-      const card = doc.createElement('article');
-      card.className = 'sm-console-item';
-      card.dataset.status = item.status;
-      card.dataset.itemId = item.id;
+    const enabledItems = filtered.filter(it => it.enabled);
+    const disabledItems = filtered.filter(it => !it.enabled);
+    const showGroupHeads = enabledItems.length > 0 && disabledItems.length > 0;
 
-      const top = doc.createElement('div');
-      top.className = 'sm-console-item-top';
+    if (enabledItems.length > 0) {
+      if (showGroupHeads) {
+        const secHead = doc.createElement('div');
+        secHead.className = 'sm-list-section-head';
+        secHead.textContent = `启用中 · ${enabledItems.length}`;
+        listWrap.append(secHead);
+      }
+      for (const item of enabledItems) {
+        listWrap.append(buildOverviewRow(doc, item, notifyState));
+      }
+    }
 
-      const titleRow = doc.createElement('div');
-      titleRow.className = 'sm-console-item-title-row';
+    if (disabledItems.length > 0) {
+      if (showGroupHeads) {
+        const secHead = doc.createElement('div');
+        secHead.className = 'sm-list-section-head is-disabled';
+        secHead.textContent = `已停用 · ${disabledItems.length}`;
+        listWrap.append(secHead);
+      }
+      for (const item of disabledItems) {
+        listWrap.append(buildOverviewRow(doc, item, notifyState));
+      }
+    }
+  }
 
-      const dot = doc.createElement('i');
-      dot.className = 'sm-dot';
+  function renderConsoleDetailView(evaluated) {
+    const item = evaluated.items.find(it => it.id === consoleDetailId) || null;
+    if (!item) {
+      consoleView = 'list';
+      consoleDetailId = null;
+      renderConsoleListView(evaluated);
+      return;
+    }
 
-      const nameEl = doc.createElement('span');
-      nameEl.className = 'sm-console-item-name';
-      nameEl.textContent = item.name;
+    const doc = consoleBodyEl.ownerDocument;
+    consoleBodyEl.replaceChildren();
+    consoleBodyEl.dataset.view = 'detail';
 
+    const wrap = doc.createElement('div');
+    wrap.className = 'sm-detail-wrap';
+    wrap.dataset.status = item.status;
+
+    const head = doc.createElement('div');
+    head.className = 'sm-detail-head';
+
+    const headMain = doc.createElement('div');
+    headMain.className = 'sm-detail-head-main';
+
+    const badges = doc.createElement('div');
+    badges.className = 'sm-stage-badges';
+    if (!item.enabled) {
+      const disabledPill = doc.createElement('span');
+      disabledPill.className = 'sm-pill is-disabled';
+      disabledPill.textContent = '已停用';
+      badges.append(disabledPill);
+    } else {
       const statusPill = doc.createElement('span');
       statusPill.className = 'sm-pill sm-pill-tone';
-      statusPill.textContent = statusBadgeText(item.status);
+      const dot = doc.createElement('i');
+      dot.className = 'sm-dot';
+      statusPill.append(dot, doc.createTextNode(statusBadgeText(item.status)));
+      badges.append(statusPill);
+    }
 
-      titleRow.append(dot, nameEl, statusPill);
-      if (item.kind === 'subscription') {
-        const kindPill = doc.createElement('span');
-        kindPill.className = 'sm-pill';
-        kindPill.textContent = item.subscriptionHost ? `订阅 · ${item.subscriptionHost}` : '节点订阅';
-        titleRow.append(kindPill);
-      } else if (item.kind === 'ai') {
-        const kindPill = doc.createElement('span');
-        kindPill.className = 'sm-pill';
-        kindPill.textContent = `AI · ${item.aiProviderLabel || item.aiProvider}`;
-        titleRow.append(kindPill);
-      } else if (item.isCustomKind) {
-        const kindPill = doc.createElement('span');
-        kindPill.className = 'sm-pill';
-        kindPill.textContent = item.kindLabel || item.kind;
-        titleRow.append(kindPill);
-      }
-      if (item.external) {
-        const srcPill = doc.createElement('span');
-        srcPill.className = 'sm-pill';
-        srcPill.textContent = `来源 · ${item.external.sourceName || item.external.sourceId}${item.external.stale ? ' · 离线缓存' : ''}`;
-        titleRow.append(srcPill);
-      }
+    if (item.kind === 'subscription') {
+      const kindPill = doc.createElement('span');
+      kindPill.className = 'sm-pill';
+      kindPill.textContent = item.subscriptionHost ? `节点订阅 · ${item.subscriptionHost}` : '节点订阅';
+      badges.append(kindPill);
+    } else if (item.kind === 'ai') {
+      const kindPill = doc.createElement('span');
+      kindPill.className = 'sm-pill';
+      kindPill.textContent = `AI · ${item.aiProviderLabel || item.aiProvider}`;
+      badges.append(kindPill);
+    } else if (item.isCustomKind) {
+      const kindPill = doc.createElement('span');
+      kindPill.className = 'sm-pill';
+      kindPill.textContent = item.kindLabel || item.kind;
+      badges.append(kindPill);
+    }
 
-      const countdown = doc.createElement('span');
-      countdown.className = 'sm-console-item-countdown';
-      countdown.textContent = item.statusText;
+    if (item.external) {
+      const srcPill = doc.createElement('span');
+      srcPill.className = 'sm-pill';
+      srcPill.textContent = `来源 · ${item.external.sourceName || item.external.sourceId}${item.external.stale ? '（离线缓存）' : ''}`;
+      badges.append(srcPill);
+    }
 
-      top.append(titleRow, countdown);
+    if (!item.external || item.cycleMonths > 0) {
+      const cyclePill = doc.createElement('span');
+      cyclePill.className = 'sm-pill';
+      cyclePill.textContent = item.cycleLabel;
+      badges.append(cyclePill);
+    }
 
-      const meta = doc.createElement('div');
-      meta.className = 'sm-console-item-meta';
-      const chDesc = describeItemChannels(item, notifyState);
-      const expireLabel =
-        item.expireDate || (item.kind === 'subscription' && item.subscription?.neverExpires ? '长期有效（不限时）' : '未设置');
-      const showExpireMeta = !item.external || Boolean(item.expireDate) || item.subscription?.neverExpires;
-      const showCycleMeta = !item.external || item.cycleMonths > 0;
-      const metaEntries = [
-        showExpireMeta ? { text: `到期：${expireLabel}`, warn: false } : null,
-        showCycleMeta ? { text: `周期：${item.cycleLabel}`, warn: false } : null,
-        item.price ? { text: `费用：${item.price}`, warn: false } : null,
-        showExpireMeta
-          ? { text: item.usesDefaultRemindDays ? '提醒：默认' : `提醒：${item.remindDays.join(', ')} 天`, warn: false }
-          : null,
-        item.kind === 'subscription'
-          ? {
-              text: item.usesDefaultTrafficRemindPercents
-                ? '流量预警：默认'
-                : `流量预警：${(item.trafficRemindPercents || []).join('%, ')}%`,
-              warn: false,
-            }
-          : null,
-        item.kind === 'ai'
-          ? {
-              text:
-                item.aiMode === 'quota'
-                  ? item.usesDefaultAiQuotaPercents
-                    ? '配额预警：默认'
-                    : `配额预警：${(item.aiQuotaRemindPercents || []).join('%, ')}%`
-                  : item.usesDefaultAiBalanceThresholds
-                    ? '低余额预警：默认'
-                    : `低余额预警：${(item.aiBalanceRemindThresholds || []).join(', ')}`,
-              warn: false,
-            }
-          : null,
-        ...(Array.isArray(item.fields)
-          ? item.fields.slice(0, 4).map(f => ({ text: `${f.label}：${f.value}`, warn: Boolean(f.warn) }))
-          : []),
-        { text: `渠道：${chDesc.text}`, warn: chDesc.missing },
-      ].filter(Boolean);
-      for (const entry of metaEntries) {
-        const span = doc.createElement('span');
-        if (entry.warn) span.className = 'is-warn';
-        span.textContent = entry.text;
-        meta.append(span);
-      }
+    const titleRow = doc.createElement('div');
+    titleRow.className = 'sm-detail-title-row';
 
-      card.append(top, meta);
+    const backBtn = doc.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'sm-icon-btn';
+    backBtn.textContent = '← 返回总览';
+    backBtn.disabled = consoleBusy;
+    backBtn.addEventListener('click', () => {
+      clearConfirmDelete();
+      consoleView = 'list';
+      consoleDetailId = null;
+      renderConsole({ preserveEditor: false, resetScroll: true });
+    });
 
-      const secretEntries = [];
-      if (item.kind === 'subscription' && item.subscriptionUrl) {
-        secretEntries.push({ label: '订阅链接', value: item.subscriptionUrl });
-      } else if (item.kind === 'ai' && item.aiApiKey) {
-        secretEntries.push({ label: 'API Key', value: item.aiApiKey });
-      }
-      for (const sec of secretEntries) {
-        const secRow = doc.createElement('div');
-        secRow.className = 'sm-console-secret-row';
-        const secLabel = doc.createElement('span');
-        secLabel.className = 'sm-console-secret-label';
-        secLabel.textContent = sec.label;
-        const secVal = doc.createElement('span');
-        secVal.className = 'sm-console-secret-val';
-        secVal.textContent = sec.value;
-        const copyBtn = doc.createElement('button');
-        copyBtn.type = 'button';
-        copyBtn.className = 'sm-copy-btn';
-        copyBtn.textContent = '复制';
-        copyBtn.addEventListener('click', () => {
-          void copyToClipboard(sec.value, sec.label);
-        });
-        secRow.append(secLabel, secVal, copyBtn);
-        card.append(secRow);
-      }
+    const title = doc.createElement('h3');
+    title.className = 'sm-detail-title';
+    title.textContent = item.name;
 
-      if (item.kind === 'subscription' && item.traffic) {
-        const tr = item.traffic;
-        const trBox = doc.createElement('div');
-        trBox.className = 'sm-console-traffic';
-        if (tr.status === 'exhausted' || tr.status === 'critical') trBox.dataset.status = 'critical';
-        else if (tr.status === 'warning') trBox.dataset.status = 'warning';
-        else trBox.dataset.status = 'normal';
+    titleRow.append(backBtn, title);
+    headMain.append(badges, titleRow);
+    head.append(headMain);
+    wrap.append(head);
 
-        const trHead = doc.createElement('div');
-        trHead.className = 'sm-console-traffic-head';
-        const trLeft = doc.createElement('span');
-        trLeft.textContent = tr.text || '流量统计';
-        const trRight = doc.createElement('span');
-        const syncTime = formatDateTimeShort(item.subscription?.lastSyncAt);
-        trRight.textContent = syncTime ? `同步于 ${syncTime}` : '';
-        trHead.append(trLeft, trRight);
-        trBox.append(trHead);
-
-        if (tr.usedPercent !== null) {
-          const bar = doc.createElement('div');
-          bar.className = 'sm-console-traffic-bar';
-          const fill = doc.createElement('i');
-          fill.style.width = `${Math.round(clamp(tr.usedPercent, 0, 100))}%`;
-          bar.append(fill);
-          trBox.append(bar);
-        }
-
-        card.append(trBox);
-      }
-
-      if (item.kind === 'subscription' && item.subscription?.lastSyncOk === false) {
-        const syncErr = doc.createElement('div');
-        syncErr.className = 'sm-console-sync-err';
-        const fails = item.subscription.consecutiveFailures || 1;
-        syncErr.textContent = `最近同步失败（连续 ${fails} 次）：${item.subscription.lastSyncError || '请求失败'}`;
-        card.append(syncErr);
-      }
-
-      if (item.kind === 'ai') {
-        const aiPanel = buildAiDetailPanel(doc, item);
-        if (aiPanel) card.append(aiPanel);
-        if (item.ai?.lastSyncOk === false) {
-          const syncErr = doc.createElement('div');
-          syncErr.className = 'sm-console-sync-err';
-          const fails = item.ai.consecutiveFailures || 1;
-          syncErr.textContent = `最近同步失败（连续 ${fails} 次）：${item.ai.lastSyncError || '请求失败'}`;
-          card.append(syncErr);
-        }
-      }
-
-      const metricsPanel = buildMetricsDetailPanel(doc, item);
-      if (metricsPanel) card.append(metricsPanel);
-
-      if (item.kind !== 'subscription' && item.kind !== 'ai' && item.sync?.lastSyncOk === false) {
-        const syncErr = doc.createElement('div');
-        syncErr.className = 'sm-console-sync-err';
-        const fails = item.sync.consecutiveFailures || 1;
-        syncErr.textContent = `最近同步失败（连续 ${fails} 次）：${item.sync.lastSyncError || '同步失败'}`;
-        card.append(syncErr);
-      }
-
-      if (item.note) {
-        const noteEl = doc.createElement('div');
-        noteEl.className = 'sm-console-item-note';
-        noteEl.textContent = item.note;
-        card.append(noteEl);
-      }
-
-      const actions = doc.createElement('div');
-      actions.className = 'sm-console-item-actions';
-
-      if (item.external?.canSync) {
-        const syncBtn = doc.createElement('button');
-        syncBtn.type = 'button';
-        syncBtn.className = 'sm-btn sm-btn-sm';
-        syncBtn.textContent = syncingId === item.id ? '同步中…' : '立即同步';
-        syncBtn.disabled = Boolean(syncingId) || consoleExtSyncBusy || consoleBusy;
-        syncBtn.addEventListener('click', () => {
-          void syncExternal(item.id);
-        });
-        actions.append(syncBtn);
-      } else if (item.kind === 'subscription' && item.hasSubscriptionUrl) {
-        const syncBtn = doc.createElement('button');
-        syncBtn.type = 'button';
-        syncBtn.className = 'sm-btn sm-btn-sm';
-        syncBtn.textContent = syncingId === item.id ? '同步中…' : '立即同步';
-        syncBtn.disabled = Boolean(syncingId) || consoleSyncBusy || consoleBusy;
-        syncBtn.addEventListener('click', () => {
-          void syncSubscription(item.id);
-        });
-        actions.append(syncBtn);
-      } else if (item.kind === 'ai' && item.hasAiApiKey) {
-        const syncBtn = doc.createElement('button');
-        syncBtn.type = 'button';
-        syncBtn.className = 'sm-btn sm-btn-sm';
-        syncBtn.textContent = syncingId === item.id ? '同步中…' : '立即同步';
-        syncBtn.disabled = Boolean(syncingId) || consoleAiSyncBusy || consoleBusy;
-        syncBtn.addEventListener('click', () => {
-          void syncAi(item.id);
-        });
-        actions.append(syncBtn);
-      }
-
-      if (item.renewUrl) {
-        const link = doc.createElement('a');
-        link.className = 'sm-btn sm-btn-sm';
-        link.href = item.renewUrl;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = item.actionLabel || (item.kind === 'ai' ? '前往控制台 ↗' : '前往续费 ↗');
-        actions.append(link);
-      }
-
-      if (item.external?.sourcePluginId) {
-        const srcBtn = doc.createElement('button');
-        srcBtn.type = 'button';
-        srcBtn.className = 'sm-btn sm-btn-sm';
-        srcBtn.textContent = '来源设置';
-        srcBtn.disabled = consoleBusy;
-        srcBtn.addEventListener('click', () => {
-          currentCtx?.openSettings?.('plugin-settings', { pluginId: item.external.sourcePluginId });
-        });
-        actions.append(srcBtn);
-      }
-
-      if (!item.external && item.cycleMonths > 0 && item.validDate) {
-        const renewBtn = doc.createElement('button');
-        renewBtn.type = 'button';
-        renewBtn.className = 'sm-btn sm-btn-sm';
-        renewBtn.textContent = renewingId === item.id ? '顺延中…' : '顺延下期';
-        renewBtn.disabled = Boolean(renewingId) || consoleBusy;
-        renewBtn.addEventListener('click', () => {
-          void renewItem(item);
-        });
-        actions.append(renewBtn);
-      }
-
-      const toggleBtn = doc.createElement('button');
-      toggleBtn.type = 'button';
-      toggleBtn.className = 'sm-btn sm-btn-sm';
-      toggleBtn.textContent = item.enabled ? '停用' : '启用';
-      toggleBtn.disabled = consoleBusy;
-      toggleBtn.addEventListener('click', () => {
+    if (!item.enabled) {
+      const banner = doc.createElement('div');
+      banner.className = 'sm-disabled-banner';
+      const msg = doc.createElement('span');
+      msg.textContent = '该监控项当前已停用，不参与首页台前调度展示与后台提醒。';
+      const enableBtn = doc.createElement('button');
+      enableBtn.type = 'button';
+      enableBtn.className = 'sm-btn sm-btn-sm sm-btn-primary';
+      enableBtn.textContent = '立即启用';
+      enableBtn.disabled = consoleBusy;
+      enableBtn.addEventListener('click', () => {
         void toggleItemEnabled(item);
       });
-      actions.append(toggleBtn);
-
-      const editBtn = doc.createElement('button');
-      editBtn.type = 'button';
-      editBtn.className = 'sm-btn sm-btn-sm';
-      editBtn.textContent = item.external ? '通知配置' : '编辑';
-      editBtn.disabled = consoleBusy;
-      editBtn.addEventListener('click', () => {
-        openConsole({ view: 'editor', item });
-      });
-      actions.append(editBtn);
-
-      if (!item.external || item.external.persisted || item.external.stale) {
-        const isConfirming = confirmDeleteId === item.id;
-        const delBtn = doc.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'sm-btn sm-btn-sm sm-btn-danger';
-        delBtn.textContent = isConfirming ? '确认删除？' : '删除';
-        delBtn.disabled = consoleBusy;
-        delBtn.addEventListener('click', () => {
-          if (confirmDeleteId === item.id) {
-            clearConfirmDelete();
-            void deleteItemById(item.id);
-          } else {
-            armConfirmDelete(item.id);
-            renderConsole({ preserveEditor: true });
-          }
-        });
-        actions.append(delBtn);
-      }
-
-      card.append(actions);
-      listWrap.append(card);
+      banner.append(msg, enableBtn);
+      wrap.append(banner);
     }
+
+    const detailBody = doc.createElement('div');
+    detailBody.className = 'sm-detail-body';
+    renderItemDetailBody(doc, detailBody, item);
+    wrap.append(detailBody);
+
+    const actionsRow = doc.createElement('div');
+    actionsRow.className = 'sm-detail-actions';
+
+    const leftBtns = doc.createElement('div');
+    leftBtns.className = 'sm-btn-group';
+    appendItemPrimaryActions(doc, leftBtns, item, { small: true });
+
+    const rightBtns = doc.createElement('div');
+    rightBtns.className = 'sm-btn-group';
+
+    const toggleBtn = doc.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'sm-btn sm-btn-sm';
+    toggleBtn.textContent = item.enabled ? '停用' : '启用';
+    toggleBtn.disabled = consoleBusy;
+    toggleBtn.addEventListener('click', () => {
+      void toggleItemEnabled(item);
+    });
+    rightBtns.append(toggleBtn);
+
+    const editBtn = doc.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'sm-btn sm-btn-sm';
+    editBtn.textContent = item.external ? '通知配置' : '编辑';
+    editBtn.disabled = consoleBusy;
+    editBtn.addEventListener('click', () => {
+      openConsole({ view: 'editor', item, returnToDetailId: item.id });
+    });
+    rightBtns.append(editBtn);
+
+    if (!item.external || item.external.persisted || item.external.stale) {
+      const isConfirming = confirmDeleteId === item.id;
+      const delBtn = doc.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'sm-btn sm-btn-sm sm-btn-danger';
+      delBtn.textContent = isConfirming ? '确认删除？' : '删除';
+      delBtn.disabled = consoleBusy;
+      delBtn.addEventListener('click', () => {
+        if (confirmDeleteId === item.id) {
+          clearConfirmDelete();
+          void deleteItemById(item.id);
+        } else {
+          armConfirmDelete(item.id);
+          renderConsole({ preserveEditor: true });
+        }
+      });
+      rightBtns.append(delBtn);
+    }
+
+    actionsRow.append(leftBtns, rightBtns);
+    wrap.append(actionsRow);
+    consoleBodyEl.append(wrap);
   }
 
   function populateEditorChannelPicker(pickerEl, draft) {
@@ -6344,16 +6603,11 @@ export function createMonitorFrontend() {
     const backBtn = doc.createElement('button');
     backBtn.type = 'button';
     backBtn.className = 'sm-icon-btn';
-    backBtn.textContent = '← 返回列表';
+    backBtn.textContent = consoleReturnToDetailId ? '← 返回详情' : '← 返回总览';
     backBtn.disabled = consoleBusy;
     backBtn.addEventListener('click', () => {
-      clearConfirmDelete();
-      consoleView = 'list';
-      consoleEditingId = null;
-      consoleDraft = null;
-      consoleError = '';
-      consoleParsePreview = null;
-      renderConsole({ preserveEditor: false });
+      exitEditorView();
+      renderConsole({ preserveEditor: false, resetScroll: true });
     });
 
     const heading = doc.createElement('h3');
@@ -6508,13 +6762,8 @@ export function createMonitorFrontend() {
       cancelBtn.textContent = '取消';
       cancelBtn.disabled = consoleBusy;
       cancelBtn.addEventListener('click', () => {
-        clearConfirmDelete();
-        consoleView = 'list';
-        consoleEditingId = null;
-        consoleDraft = null;
-        consoleError = '';
-        consoleParsePreview = null;
-        renderConsole({ preserveEditor: false });
+        exitEditorView();
+        renderConsole({ preserveEditor: false, resetScroll: true });
       });
 
       const submitBtn = doc.createElement('button');
@@ -7084,13 +7333,8 @@ export function createMonitorFrontend() {
     cancelBtn.textContent = '取消';
     cancelBtn.disabled = consoleBusy;
     cancelBtn.addEventListener('click', () => {
-      clearConfirmDelete();
-      consoleView = 'list';
-      consoleEditingId = null;
-      consoleDraft = null;
-      consoleError = '';
-      consoleParsePreview = null;
-      renderConsole({ preserveEditor: false });
+      exitEditorView();
+      renderConsole({ preserveEditor: false, resetScroll: true });
     });
 
     const submitBtn = doc.createElement('button');
@@ -7129,6 +7373,12 @@ export function createMonitorFrontend() {
         return;
       }
       renderConsoleEditorView();
+      if (viewChanged || resetScroll) resetConsoleScroll();
+      return;
+    }
+
+    if (consoleView === 'detail') {
+      renderConsoleDetailView(evaluated);
       if (viewChanged || resetScroll) resetConsoleScroll();
       return;
     }
@@ -7346,13 +7596,13 @@ export function createMonitorFrontend() {
         if (event.key !== 'Escape') return;
         if (consoleOpen) {
           if (consoleView === 'editor') {
+            exitEditorView();
+            renderConsole({ preserveEditor: false, resetScroll: true });
+          } else if (consoleView === 'detail') {
             clearConfirmDelete();
             consoleView = 'list';
-            consoleEditingId = null;
-            consoleDraft = null;
-            consoleError = '';
-            consoleParsePreview = null;
-            renderConsole({ preserveEditor: false });
+            consoleDetailId = null;
+            renderConsole({ preserveEditor: false, resetScroll: true });
           } else {
             closeConsole();
           }
@@ -7467,13 +7717,14 @@ export function createMonitorFrontend() {
       currentHostTheme = 'light';
       stagedSlotId = null;
       stagedItemId = null;
-      overviewMode = false;
       peekVisible = false;
       peekPinned = false;
       renderedStripSignature = null;
       stripEntrancePlayed = false;
       consoleOpen = false;
       consoleView = 'list';
+      consoleDetailId = null;
+      consoleReturnToDetailId = null;
       consoleEditingId = null;
       consoleDraft = null;
       consoleFilterStatus = 'all';
@@ -7487,6 +7738,7 @@ export function createMonitorFrontend() {
       consoleSyncBusy = false;
       consoleAiSyncBusy = false;
       consoleExtSyncBusy = false;
+      consoleSyncAllBusy = false;
       consoleParseBusy = false;
       consoleParsePreview = null;
       consoleDefaultProfileBusy = false;
