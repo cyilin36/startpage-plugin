@@ -255,13 +255,13 @@ export const settingsSchema = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.4.3',
+  version: '1.5.0',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
   workArea: { anchor: 'fullscreen' },
   dynamicWorkArea: true,
-  description: '监控 VPS、机场/节点订阅（自动同步到期时间与流量余量）、AI 订阅（DeepSeek / OpenCode Go 余额与配额）、域名等服务到期状态，提供独立监控台配置与 macOS 台前调度风格首页卡片并联动通知插件告警。',
+  description: '监控 VPS、机场/节点订阅（自动同步到期时间与流量余量）、AI 订阅（DeepSeek / OpenCode Go 等平台余额与配额）、域名及外部插件上报服务到期状态，提供独立监控台配置与 macOS 台前调度风格首页卡片并联动通知插件告警。',
   settings: settingsSchema,
 };
 

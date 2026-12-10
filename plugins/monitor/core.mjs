@@ -7,6 +7,7 @@ import {
   DEFAULT_AI_QUOTA_ALERT_WINDOWS,
   DEFAULT_AI_QUOTA_REMIND_PERCENTS,
   getAiProviderSpec,
+  listAiProviderSpecs,
   maskApiKey,
 } from './ai.mjs';
 
@@ -336,7 +337,7 @@ function normalizeIntListInput(raw, { min, max, sortDir, errMsg, stripPercent = 
   return { ok: true, value: unique.join(',') };
 }
 
-function normalizeRemindDaysInput(raw) {
+export function normalizeRemindDaysInput(raw) {
   return normalizeIntListInput(raw, {
     min: 0,
     max: 3650,
@@ -345,7 +346,7 @@ function normalizeRemindDaysInput(raw) {
   });
 }
 
-function normalizeTrafficThresholdsInput(raw) {
+export function normalizeTrafficThresholdsInput(raw) {
   return normalizeIntListInput(raw, {
     min: 1,
     max: 100,
@@ -355,7 +356,7 @@ function normalizeTrafficThresholdsInput(raw) {
   });
 }
 
-function normalizeQuotaThresholdsInput(raw) {
+export function normalizeQuotaThresholdsInput(raw) {
   return normalizeIntListInput(raw, {
     min: 1,
     max: 100,
@@ -365,7 +366,7 @@ function normalizeQuotaThresholdsInput(raw) {
   });
 }
 
-function normalizeBalanceThresholdsInput(raw) {
+export function normalizeBalanceThresholdsInput(raw) {
   const errMsg = '低余额预警阈值格式无效，请输入逗号分隔的非负数字（如 10,5,1）。';
   if (raw === undefined || raw === null) return { ok: true, value: '' };
   let tokens;
@@ -397,24 +398,33 @@ function normalizeBalanceThresholdsInput(raw) {
   return { ok: true, value: unique.join(',') };
 }
 
-function validateQuotaAlertWindowsInput(raw) {
+const QUOTA_WINDOW_KEY_RE = /^[a-zA-Z0-9_-]{1,32}$/;
+const CUSTOM_KIND_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+const AI_PROVIDER_SLUG_RE = /^[a-z0-9][a-z0-9._-]{0,47}$/;
+
+export function validateQuotaAlertWindowsInput(raw, { allowCustomWindows = false } = {}) {
   if (raw === undefined || raw === null) return { ok: true, value: [] };
   if (!Array.isArray(raw)) {
     return { ok: false, error: '配额告警窗口参数格式无效。' };
   }
   const seen = new Set();
+  const extra = [];
   for (const entry of raw) {
     if (typeof entry !== 'string') {
       return { ok: false, error: '配额告警窗口必须为文本。' };
     }
     const key = entry.trim();
     if (!key) continue;
-    if (!AI_QUOTA_WINDOW_ORDER.includes(key)) {
+    const isBuiltin = AI_QUOTA_WINDOW_ORDER.includes(key);
+    if (!isBuiltin && (!allowCustomWindows || !QUOTA_WINDOW_KEY_RE.test(key))) {
       return { ok: false, error: `不支持的配额窗口：${key}` };
     }
-    seen.add(key);
+    if (!seen.has(key)) {
+      seen.add(key);
+      if (!isBuiltin) extra.push(key);
+    }
   }
-  return { ok: true, value: AI_QUOTA_WINDOW_ORDER.filter(w => seen.has(w)) };
+  return { ok: true, value: [...AI_QUOTA_WINDOW_ORDER.filter(w => seen.has(w)), ...extra] };
 }
 
 function nonNegativeIntOrNull(value) {
@@ -478,6 +488,10 @@ export function normalizeAiSnapshot(raw) {
   if (!isObject(raw)) return null;
   const spec = getAiProviderSpec(raw.provider);
   const provider = spec ? spec.id : typeof raw.provider === 'string' ? raw.provider.trim() : '';
+  const providerLabel =
+    typeof raw.providerLabel === 'string' && raw.providerLabel.trim()
+      ? raw.providerLabel.trim().slice(0, 40)
+      : spec?.label || '';
   const mode =
     raw.mode === 'balance' || raw.mode === 'quota'
       ? raw.mode
@@ -521,18 +535,26 @@ export function normalizeAiSnapshot(raw) {
   let windows = null;
   if (isObject(raw.windows)) {
     const normalizedWindows = {};
-    for (const winKey of AI_QUOTA_WINDOW_ORDER) {
-      const w = raw.windows[winKey];
+    const windowKeys = [
+      ...AI_QUOTA_WINDOW_ORDER.filter(k => Object.hasOwn(raw.windows, k)),
+      ...Object.keys(raw.windows).filter(k => !AI_QUOTA_WINDOW_ORDER.includes(k)),
+    ];
+    for (const rawKey of windowKeys) {
+      if (Object.keys(normalizedWindows).length >= 6) break;
+      const winKey = typeof rawKey === 'string' ? rawKey.trim() : '';
+      if (!winKey || !QUOTA_WINDOW_KEY_RE.test(winKey)) continue;
+      const w = raw.windows[rawKey];
       if (!isObject(w)) continue;
       const pct = typeof w.percent === 'number' && Number.isFinite(w.percent) ? Math.round(clamp(w.percent, 0, 100) * 10) / 10 : null;
       if (pct === null) continue;
       const status = typeof w.status === 'string' && w.status.trim() ? w.status.trim().toLowerCase() : 'ok';
+      const label = typeof w.label === 'string' && w.label.trim() ? w.label.trim().slice(0, 24) : '';
       let resetsAt = null;
       if (typeof w.resetsAt === 'string' && w.resetsAt.trim()) {
         const ms = Date.parse(w.resetsAt.trim());
         if (Number.isFinite(ms)) resetsAt = new Date(ms).toISOString();
       }
-      normalizedWindows[winKey] = { status, percent: pct, resetsAt };
+      normalizedWindows[winKey] = { ...(label ? { label } : {}), status, percent: pct, resetsAt };
     }
     if (Object.keys(normalizedWindows).length > 0) {
       windows = normalizedWindows;
@@ -545,6 +567,7 @@ export function normalizeAiSnapshot(raw) {
 
   return {
     provider,
+    ...(providerLabel ? { providerLabel } : {}),
     mode,
     isAvailable,
     currency,
@@ -582,7 +605,7 @@ export function normalizeNotifyProfiles(raw) {
   return out;
 }
 
-function validateNotifyProfilesInput(raw) {
+export function validateNotifyProfilesInput(raw) {
   const hasArrayField = raw.notifyProfiles !== undefined && raw.notifyProfiles !== null;
   const source = hasArrayField ? raw.notifyProfiles : raw.notifyProfile;
   if (source === undefined || source === null || source === '') {
@@ -700,7 +723,8 @@ export function normalizeMonitorItem(raw, { existingId, existingItem, generateId
     const rawProvider = typeof raw.aiProvider === 'string' ? raw.aiProvider.trim() : '';
     const spec = getAiProviderSpec(rawProvider);
     if (!spec) {
-      return { ok: false, error: '请选择有效的 AI 平台（DeepSeek 或 OpenCode Go）。' };
+      const availableLabels = listAiProviderSpecs().map(s => s.label).join('、');
+      return { ok: false, error: `请选择有效的 AI 平台（${availableLabels}）。` };
     }
     aiProvider = spec.id;
 
@@ -727,7 +751,9 @@ export function normalizeMonitorItem(raw, { existingId, existingItem, generateId
     if (!quotaResult.ok) return quotaResult;
     aiQuotaRemindPercents = quotaResult.value;
 
-    const winResult = validateQuotaAlertWindowsInput(raw.aiQuotaAlertWindows);
+    const winResult = validateQuotaAlertWindowsInput(raw.aiQuotaAlertWindows, {
+      allowCustomWindows: spec.builtin !== true,
+    });
     if (!winResult.ok) return winResult;
     aiQuotaAlertWindows = winResult.value;
 
@@ -861,8 +887,16 @@ export function normalizeStoredItem(raw, fallbackId = '') {
     const snap = normalizeSubscriptionSnapshot(item.subscription);
     if (snap) out.subscription = snap;
   } else if (kind === 'ai') {
-    const spec = getAiProviderSpec(item.aiProvider);
-    out.aiProvider = spec ? spec.id : 'deepseek';
+    const rawProvider = typeof item.aiProvider === 'string' ? item.aiProvider.trim() : '';
+    const spec = getAiProviderSpec(rawProvider);
+    out.aiProvider = spec
+      ? spec.id
+      : rawProvider && AI_PROVIDER_SLUG_RE.test(rawProvider)
+        ? rawProvider
+        : 'deepseek';
+    if (typeof item.aiProviderLabel === 'string' && item.aiProviderLabel.trim()) {
+      out.aiProviderLabel = item.aiProviderLabel.trim().slice(0, 40);
+    }
     out.aiApiKey = typeof item.aiApiKey === 'string' ? item.aiApiKey.trim().slice(0, 512) : '';
     let balRaw = '';
     if (typeof item.aiBalanceRemindThresholds === 'string') {
@@ -879,7 +913,9 @@ export function normalizeStoredItem(raw, fallbackId = '') {
     }
     out.aiQuotaRemindPercents = quotaRaw;
     out.aiQuotaAlertWindows = Array.isArray(item.aiQuotaAlertWindows)
-      ? AI_QUOTA_WINDOW_ORDER.filter(w => item.aiQuotaAlertWindows.includes(w))
+      ? item.aiQuotaAlertWindows
+          .filter(w => typeof w === 'string' && QUOTA_WINDOW_KEY_RE.test(w.trim()))
+          .map(w => w.trim())
       : [];
     const aiSnap = normalizeAiSnapshot(item.ai);
     if (aiSnap) out.ai = aiSnap;
@@ -1064,12 +1100,20 @@ function evaluateAi(
   const evaluatedWindows = {};
   const windowList = [];
 
-  for (const winKey of AI_QUOTA_WINDOW_ORDER) {
+  const windowKeys = [
+    ...AI_QUOTA_WINDOW_ORDER.filter(k => Object.hasOwn(snapshot.windows, k)),
+    ...Object.keys(snapshot.windows).filter(k => !AI_QUOTA_WINDOW_ORDER.includes(k)),
+  ];
+
+  for (const winKey of windowKeys) {
     const rawWin = snapshot.windows[winKey];
     if (!rawWin || typeof rawWin.percent !== 'number') continue;
     const rawStatus = typeof rawWin.status === 'string' && rawWin.status.trim() ? rawWin.status.trim().toLowerCase() : 'ok';
     const percent = Math.round(clamp(rawWin.percent, 0, 100) * 10) / 10;
-    const label = AI_QUOTA_WINDOW_LABELS[winKey] || winKey;
+    const label =
+      (typeof rawWin.label === 'string' && rawWin.label.trim()) ||
+      AI_QUOTA_WINDOW_LABELS[winKey] ||
+      winKey;
 
     let winStatus = 'normal';
     let winUrgencyRank = 3;
@@ -1123,6 +1167,7 @@ function evaluateAi(
 
   return {
     provider: spec?.id || provider,
+    providerLabel: snapshot.providerLabel || spec?.label || provider,
     mode: 'quota',
     windows: evaluatedWindows,
     primaryWindowKey: primaryWindow.key,
@@ -1138,6 +1183,21 @@ function evaluateAi(
   };
 }
 
+function rankForCustomStatus(rawStatus) {
+  switch (rawStatus) {
+    case 'expired':
+      return { status: 'expired', urgencyRank: 0, defaultText: '已过期' };
+    case 'critical':
+      return { status: 'critical', urgencyRank: 1, defaultText: '紧急' };
+    case 'warning':
+      return { status: 'warning', urgencyRank: 2, defaultText: '临期' };
+    case 'normal':
+      return { status: 'normal', urgencyRank: 3, defaultText: '正常' };
+    default:
+      return null;
+  }
+}
+
 export function evaluateItem(
   rawItem,
   today,
@@ -1148,13 +1208,24 @@ export function evaluateItem(
 ) {
   const item = isObject(rawItem) ? rawItem : {};
   const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : '';
-  const kind = item.kind === 'subscription' ? 'subscription' : item.kind === 'ai' ? 'ai' : 'manual';
+  const rawKind = typeof item.kind === 'string' ? item.kind.trim() : '';
+  const isBuiltinKind = rawKind === 'manual' || rawKind === 'subscription' || rawKind === 'ai';
+  const isCustomKind = !isBuiltinKind && CUSTOM_KIND_RE.test(rawKind);
+  const kind = isBuiltinKind ? rawKind : isCustomKind ? rawKind : 'manual';
+  const external = isObject(item.external) ? item.external : null;
+  const isExternal = external !== null;
+  const kindLabel =
+    typeof item.kindLabel === 'string' && item.kindLabel.trim()
+      ? item.kindLabel.trim()
+      : ITEM_KINDS[kind] || kind;
+  const badge = typeof item.badge === 'string' ? item.badge.trim() : '';
   const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : '未命名项目';
   const cycle = Object.hasOwn(CYCLES, item.cycle) ? item.cycle : 'none';
   const cycleInfo = CYCLES[cycle];
   const expireDate = typeof item.expireDate === 'string' ? item.expireDate.trim() : '';
   const price = typeof item.price === 'string' ? item.price.trim() : '';
   const renewUrl = safeHttpUrl(item.renewUrl);
+  const actionLabel = typeof item.actionLabel === 'string' ? item.actionLabel.trim() : '';
   const note = typeof item.note === 'string' ? item.note.trim() : '';
   const enabled = item.enabled !== false;
   const remindDaysRaw =
@@ -1198,9 +1269,28 @@ export function evaluateItem(
     DEFAULT_AI_QUOTA_ALERT_WINDOWS,
   );
 
-  const aiProviderSpec = kind === 'ai' ? getAiProviderSpec(item.aiProvider) || AI_PROVIDERS.deepseek : null;
-  const aiProvider = aiProviderSpec ? aiProviderSpec.id : '';
-  const aiMode = aiProviderSpec ? aiProviderSpec.mode : '';
+  const rawAiProvider = kind === 'ai' && typeof item.aiProvider === 'string' ? item.aiProvider.trim() : '';
+  const aiProviderSpec =
+    kind === 'ai'
+      ? getAiProviderSpec(rawAiProvider) || (rawAiProvider ? null : AI_PROVIDERS.deepseek)
+      : null;
+  const aiSnap = kind === 'ai' ? normalizeAiSnapshot(item.ai) : null;
+  const aiProvider = kind === 'ai' ? (aiProviderSpec ? aiProviderSpec.id : rawAiProvider || 'deepseek') : '';
+  const aiProviderLabel =
+    kind === 'ai'
+      ? (typeof item.aiProviderLabel === 'string' && item.aiProviderLabel.trim()) ||
+        aiProviderSpec?.label ||
+        aiSnap?.providerLabel ||
+        aiProvider
+      : '';
+  const aiMode =
+    kind === 'ai'
+      ? aiProviderSpec
+        ? aiProviderSpec.mode
+        : item.aiMode === 'quota' || item.aiMode === 'balance'
+          ? item.aiMode
+          : aiSnap?.mode || 'balance'
+      : '';
   const aiApiKey = kind === 'ai' && typeof item.aiApiKey === 'string' ? item.aiApiKey.trim() : '';
   const hasAiApiKey = kind === 'ai' ? Boolean(aiApiKey) : false;
   const aiApiKeyMasked = kind === 'ai' ? maskApiKey(aiApiKey) : '';
@@ -1230,14 +1320,22 @@ export function evaluateItem(
   );
 
   const aiQuotaAlertWindowsRaw = Array.isArray(item.aiQuotaAlertWindows)
-    ? AI_QUOTA_WINDOW_ORDER.filter(w => item.aiQuotaAlertWindows.includes(w))
+    ? item.aiQuotaAlertWindows
+        .filter(w => typeof w === 'string' && QUOTA_WINDOW_KEY_RE.test(w.trim()))
+        .map(w => w.trim())
     : [];
   const usesDefaultAiQuotaAlertWindows = aiQuotaAlertWindowsRaw.length === 0;
-  const aiQuotaAlertWindows = usesDefaultAiQuotaAlertWindows
+  let aiQuotaAlertWindows = usesDefaultAiQuotaAlertWindows
     ? [...defaultAiQuotaAlertWindows]
     : aiQuotaAlertWindowsRaw;
+  if (usesDefaultAiQuotaAlertWindows && isObject(aiSnap?.windows)) {
+    const snapWinKeys = Object.keys(aiSnap.windows);
+    const hasBuiltinDefault = aiQuotaAlertWindows.some(k => Object.hasOwn(aiSnap.windows, k));
+    if (snapWinKeys.length > 0 && !hasBuiltinDefault) {
+      aiQuotaAlertWindows = snapWinKeys;
+    }
+  }
 
-  const aiSnap = kind === 'ai' ? normalizeAiSnapshot(item.ai) : null;
   const aiEval =
     kind === 'ai'
       ? evaluateAi(aiSnap, {
@@ -1247,6 +1345,46 @@ export function evaluateItem(
           nowMs,
         })
       : null;
+
+  const customStatus = typeof item.customStatus === 'string' ? item.customStatus.trim().toLowerCase() : '';
+  const customStatusText = typeof item.customStatusText === 'string' ? item.customStatusText.trim() : '';
+  const hero = isObject(item.hero) ? item.hero : null;
+  const customProgress =
+    typeof item.customProgress === 'number' && Number.isFinite(item.customProgress)
+      ? clamp(item.customProgress, 0, 1)
+      : null;
+  const progressLabel = typeof item.progressLabel === 'string' ? item.progressLabel.trim() : '';
+  const progressValueText = typeof item.progressValueText === 'string' ? item.progressValueText.trim() : '';
+  const customSortScore =
+    typeof item.customSortScore === 'number' && Number.isFinite(item.customSortScore)
+      ? item.customSortScore
+      : null;
+  const metrics = Array.isArray(item.metrics) ? item.metrics : [];
+  const fields = Array.isArray(item.fields) ? item.fields : [];
+  const sync = isObject(item.sync) ? item.sync : null;
+  const customAlerts = Array.isArray(item.customAlerts) ? item.customAlerts : [];
+
+  let derivedCustom = rankForCustomStatus(customStatus);
+  for (const ca of customAlerts) {
+    const caRank = rankForCustomStatus(ca?.level);
+    if (caRank && (!derivedCustom || caRank.urgencyRank < derivedCustom.urgencyRank)) {
+      derivedCustom = caRank;
+    }
+  }
+  for (const m of metrics) {
+    const mRank =
+      m?.status === 'exhausted' || m?.status === 'critical'
+        ? rankForCustomStatus('critical')
+        : m?.status === 'warning'
+          ? rankForCustomStatus('warning')
+          : null;
+    if (mRank && (!derivedCustom || mRank.urgencyRank < derivedCustom.urgencyRank)) {
+      derivedCustom = mRank;
+    }
+  }
+  if (sync?.lastSyncOk === false && (!derivedCustom || derivedCustom.urgencyRank > 2)) {
+    derivedCustom = { status: 'warning', urgencyRank: 2, defaultText: '同步失败' };
+  }
 
   const parsed = parseCalendarDate(expireDate);
   const validDate = parsed !== null;
@@ -1292,7 +1430,7 @@ export function evaluateItem(
     status = 'disabled';
     urgencyRank = 5;
     statusText = '已停用';
-  } else if (kind === 'manual' && !parsed) {
+  } else if (kind === 'manual' && !parsed && !isExternal) {
     status = 'invalid';
     urgencyRank = 4;
     statusText = '日期无效';
@@ -1359,6 +1497,22 @@ export function evaluateItem(
       urgencyRank = 3;
       statusText = '待同步';
     }
+  } else if ((isCustomKind || isExternal) && !parsed) {
+    if (expireDate) {
+      status = 'invalid';
+      urgencyRank = 4;
+      statusText = '日期无效';
+    } else if (derivedCustom) {
+      primaryTrigger = 'custom';
+      status = derivedCustom.status;
+      urgencyRank = derivedCustom.urgencyRank;
+      statusText = customStatusText || derivedCustom.defaultText;
+    } else {
+      primaryTrigger = 'custom';
+      status = 'normal';
+      urgencyRank = 3;
+      statusText = customStatusText || '正常';
+    }
   } else {
     // Has valid expireDate
     status = expiryStatus;
@@ -1380,6 +1534,11 @@ export function evaluateItem(
             ? 'warning'
             : 'normal';
       statusText = aiEval.statusText;
+    } else if ((isCustomKind || isExternal) && derivedCustom && derivedCustom.urgencyRank < expiryUrgencyRank) {
+      primaryTrigger = 'custom';
+      status = derivedCustom.status;
+      urgencyRank = derivedCustom.urgencyRank;
+      statusText = customStatusText || derivedCustom.defaultText || expiryStatusText;
     }
   }
 
@@ -1388,9 +1547,11 @@ export function evaluateItem(
   let progress = 0;
 
   if (enabled) {
-    if (kind === 'subscription') {
+    if (customProgress !== null) {
+      progress = customProgress;
+    } else if (kind === 'subscription') {
       progress = traffic && traffic.usedPercent !== null ? clamp(traffic.usedPercent / 100, 0, 1) : 0;
-    } else if (parsed && primaryTrigger !== 'ai') {
+    } else if (parsed && primaryTrigger !== 'ai' && primaryTrigger !== 'custom') {
       if (cycleInfo.months > 0) {
         const prevStart = shiftCalendarMonths(parsed, -cycleInfo.months);
         cycleStart = prevStart.key;
@@ -1403,12 +1564,31 @@ export function evaluateItem(
       }
     } else if (aiEval) {
       progress = clamp(aiEval.progress, 0, 1);
+    } else {
+      const pctMetrics = metrics.filter(m => typeof m.percent === 'number' && Number.isFinite(m.percent));
+      if (pctMetrics.length > 0) {
+        progress = clamp(Math.max(...pctMetrics.map(m => m.percent)) / 100, 0, 1);
+      } else if (parsed) {
+        if (cycleInfo.months > 0) {
+          const prevStart = shiftCalendarMonths(parsed, -cycleInfo.months);
+          cycleStart = prevStart.key;
+          cycleTotalDays = Math.max(1, diffCalendarDays(prevStart, parsed));
+          const elapsed = diffCalendarDays(prevStart, today);
+          progress = clamp(elapsed / cycleTotalDays, 0, 1);
+        } else {
+          const horizon = Math.max(30, remindDays[0] || 30);
+          progress = clamp(1 - daysLeft / horizon, 0, 1);
+        }
+      }
     }
   }
 
   const out = {
     id,
     kind,
+    isCustomKind,
+    kindLabel,
+    ...(badge ? { badge } : {}),
     name,
     expireDate,
     validDate,
@@ -1417,6 +1597,7 @@ export function evaluateItem(
     cycleMonths: cycleInfo.months,
     price,
     renewUrl,
+    ...(actionLabel ? { actionLabel } : {}),
     note,
     enabled,
     remindDays,
@@ -1434,6 +1615,17 @@ export function evaluateItem(
     cycleStart,
     cycleTotalDays,
     progress,
+    ...(external ? { external } : {}),
+    ...(hero ? { hero } : {}),
+    ...(customStatus ? { customStatus } : {}),
+    ...(customStatusText ? { customStatusText } : {}),
+    ...(progressLabel ? { progressLabel } : {}),
+    ...(progressValueText ? { progressValueText } : {}),
+    ...(customSortScore !== null ? { customSortScore } : {}),
+    ...(metrics.length > 0 ? { metrics } : {}),
+    ...(fields.length > 0 ? { fields } : {}),
+    ...(sync ? { sync } : {}),
+    ...(customAlerts.length > 0 ? { customAlerts } : {}),
   };
 
   if (kind === 'subscription') {
@@ -1462,7 +1654,7 @@ export function evaluateItem(
       : null;
   } else if (kind === 'ai') {
     out.aiProvider = aiProvider;
-    out.aiProviderLabel = aiProviderSpec?.label || aiProvider;
+    out.aiProviderLabel = aiProviderLabel;
     out.aiMode = aiMode;
     out.aiApiKey = aiApiKey;
     out.hasAiApiKey = hasAiApiKey;
@@ -1486,6 +1678,7 @@ export function evaluateItem(
       : aiSnap
         ? {
             provider: aiProvider,
+            providerLabel: aiProviderLabel,
             mode: aiMode,
             lastSyncAt: aiSnap.lastSyncAt,
             lastSyncOk: aiSnap.lastSyncOk,
@@ -1545,8 +1738,8 @@ export function evaluateMonitorState(config, nowMs = Date.now(), itemsOverride =
       if (b.daysLeft === null) return -1;
       return a.daysLeft - b.daysLeft;
     }
-    const scoreA = a.traffic?.usedPercent ?? a.ai?.sortScore ?? -1;
-    const scoreB = b.traffic?.usedPercent ?? b.ai?.sortScore ?? -1;
+    const scoreA = a.traffic?.usedPercent ?? a.ai?.sortScore ?? a.customSortScore ?? -1;
+    const scoreB = b.traffic?.usedPercent ?? b.ai?.sortScore ?? b.customSortScore ?? -1;
     if (scoreA !== scoreB) return scoreB - scoreA;
     return a.name.localeCompare(b.name, 'zh-CN');
   });
@@ -1563,12 +1756,16 @@ export function evaluateMonitorState(config, nowMs = Date.now(), itemsOverride =
     disabled: 0,
     subscriptions: 0,
     ai: 0,
+    external: 0,
+    custom: 0,
   };
 
   for (const item of items) {
     if (item.enabled) counts.enabled++;
     if (item.kind === 'subscription') counts.subscriptions++;
     if (item.kind === 'ai') counts.ai++;
+    if (item.external) counts.external++;
+    if (item.isCustomKind) counts.custom++;
     counts[item.status]++;
   }
   counts.urgent = counts.expired + counts.critical + counts.warning;
@@ -1589,8 +1786,10 @@ function sameStringArray(a, b) {
 function normalizeStoredAiQuotaWindows(rawWindows) {
   if (!isObject(rawWindows)) return {};
   const out = {};
-  for (const winKey of AI_QUOTA_WINDOW_ORDER) {
-    const w = rawWindows[winKey];
+  for (const rawKey of Object.keys(rawWindows)) {
+    const winKey = typeof rawKey === 'string' ? rawKey.trim() : '';
+    if (!winKey || !QUOTA_WINDOW_KEY_RE.test(winKey)) continue;
+    const w = rawWindows[rawKey];
     if (!isObject(w)) continue;
     const resetsAt = typeof w.resetsAt === 'string' ? w.resetsAt : '';
     const thresholds = Array.isArray(w.thresholds) ? w.thresholds.map(String) : [];
@@ -1632,6 +1831,7 @@ function normalizeStoredNotifiedEntry(raw) {
     lastAiBalance:
       typeof raw.lastAiBalance === 'number' && Number.isFinite(raw.lastAiBalance) ? raw.lastAiBalance : null,
     aiQuotaWindows: normalizeStoredAiQuotaWindows(raw.aiQuotaWindows),
+    customAlerts: Array.isArray(raw.customAlerts) ? raw.customAlerts.map(String) : [],
     syncFailureAlerted: raw.syncFailureAlerted === true,
   };
 }
@@ -1646,6 +1846,7 @@ function hasAnyNotifiedState(entry) {
     entry.aiBalanceThresholds.length > 0 ||
     entry.lastAiBalance !== null ||
     Object.keys(entry.aiQuotaWindows || {}).length > 0 ||
+    entry.customAlerts.length > 0 ||
     entry.syncFailureAlerted,
   );
 }
@@ -1667,6 +1868,7 @@ function sameNotifiedMap(a, b) {
     if (!sameStringArray(recA.aiBalanceThresholds, recB.aiBalanceThresholds)) return false;
     if (recA.lastAiBalance !== recB.lastAiBalance) return false;
     if (!sameAiQuotaWindows(recA.aiQuotaWindows, recB.aiQuotaWindows)) return false;
+    if (!sameStringArray(recA.customAlerts, recB.customAlerts)) return false;
     if (recA.syncFailureAlerted !== recB.syncFailureAlerted) return false;
   }
   return true;
@@ -1822,7 +2024,12 @@ export function collectDueAlerts(evaluated, storageData) {
           nextAiBalanceThresholds = [...balSet];
         }
       } else if (item.ai.mode === 'quota' && isObject(item.ai.windows)) {
-        const alertWindows = item.aiQuotaAlertWindows || DEFAULT_AI_QUOTA_ALERT_WINDOWS;
+        const baseAlertWindows = item.aiQuotaAlertWindows || DEFAULT_AI_QUOTA_ALERT_WINDOWS;
+        const hasAnyConfigured = baseAlertWindows.some(k => Object.hasOwn(item.ai.windows, k));
+        const alertWindows =
+          item.usesDefaultAiQuotaAlertWindows && !hasAnyConfigured
+            ? Object.keys(item.ai.windows)
+            : baseAlertWindows;
         const thresholds = item.aiQuotaRemindPercents || DEFAULT_AI_QUOTA_REMIND_PERCENTS;
         const lowestThreshold = thresholds.length > 0 ? thresholds[0] : 80;
 
@@ -1883,9 +2090,14 @@ export function collectDueAlerts(evaluated, storageData) {
       }
     }
 
-    // 4. Consecutive subscription / AI sync failure tier
+    // 4. Consecutive subscription / AI / external sync failure tier
     let nextSyncFailureAlerted = prev?.syncFailureAlerted === true;
-    const syncState = item.kind === 'subscription' ? item.subscription : item.kind === 'ai' ? item.ai : null;
+    const syncState =
+      item.kind === 'subscription'
+        ? item.subscription
+        : item.kind === 'ai'
+          ? item.ai
+          : item.sync || null;
     if (syncState) {
       if (syncState.lastSyncOk === true) {
         nextSyncFailureAlerted = false;
@@ -1899,6 +2111,19 @@ export function collectDueAlerts(evaluated, storageData) {
       }
     }
 
+    // 5. External custom alerts
+    const nextCustomAlerts = [];
+    if (Array.isArray(item.customAlerts) && item.customAlerts.length > 0) {
+      const prevCustomSet = new Set(prev?.customAlerts || []);
+      for (const ca of item.customAlerts) {
+        if (!ca || !ca.key || !ca.message) continue;
+        if (!prevCustomSet.has(ca.key)) {
+          alerts.push({ item, alertKind: 'custom', tier: ca.key, customAlert: ca });
+        }
+        nextCustomAlerts.push(ca.key);
+      }
+    }
+
     const entry = {
       expireDate: expiryExpireDate,
       thresholds: nextExpiryThresholds,
@@ -1908,6 +2133,7 @@ export function collectDueAlerts(evaluated, storageData) {
       aiBalanceThresholds: nextAiBalanceThresholds,
       lastAiBalance: nextLastAiBalance,
       aiQuotaWindows: nextAiQuotaWindows,
+      customAlerts: nextCustomAlerts,
       syncFailureAlerted: nextSyncFailureAlerted,
     };
 
@@ -1960,6 +2186,9 @@ function alertTag(alert) {
   if (alert.alertKind === 'sync-error') {
     return '[同步失败]';
   }
+  if (alert.alertKind === 'custom') {
+    return alert.customAlert?.tag || statusEmojiTag(alert.customAlert?.level || alert.item.status);
+  }
   return statusEmojiTag(alert.item.expiryStatus === 'none' ? alert.item.status : alert.item.expiryStatus);
 }
 
@@ -1987,9 +2216,17 @@ function alertSummaryText(alert) {
       const err = item.ai?.lastSyncError || 'AI 状态查询失败';
       return `AI 监控连续 ${n} 次同步失败（${err}）`;
     }
-    const n = item.subscription?.consecutiveFailures ?? SYNC_FAILURE_ALERT_THRESHOLD;
-    const err = item.subscription?.lastSyncError || '订阅请求失败';
-    return `订阅连续 ${n} 次同步失败（${err}）`;
+    if (item.kind === 'subscription') {
+      const n = item.subscription?.consecutiveFailures ?? SYNC_FAILURE_ALERT_THRESHOLD;
+      const err = item.subscription?.lastSyncError || '订阅请求失败';
+      return `订阅连续 ${n} 次同步失败（${err}）`;
+    }
+    const n = item.sync?.consecutiveFailures ?? SYNC_FAILURE_ALERT_THRESHOLD;
+    const err = item.sync?.lastSyncError || '状态同步失败';
+    return `${item.kindLabel || item.kind}连续 ${n} 次同步失败（${err}）`;
+  }
+  if (alert.alertKind === 'custom') {
+    return alert.customAlert?.message || item.statusText;
   }
   return item.expiryStatusText || item.statusText;
 }
@@ -2007,7 +2244,11 @@ export function formatAlertNotification(alerts, todayKey) {
       const winLabel = alert.windowLabel || AI_QUOTA_WINDOW_LABELS[alert.windowKey] || '';
       title = `配额提醒：${item.name}（${alert.tier === 'exhausted' ? `${winLabel}限流` : `${winLabel}已用 ${alert.tier}%`}）`;
     } else if (alert.alertKind === 'sync-error') {
-      title = `${item.kind === 'ai' ? 'AI 同步异常' : '订阅同步异常'}：${item.name}`;
+      title = `${item.kind === 'ai' ? 'AI 同步异常' : item.kind === 'subscription' ? '订阅同步异常' : `${item.kindLabel || '监控'}同步异常`}：${item.name}`;
+    } else if (alert.alertKind === 'custom') {
+      title =
+        alert.customAlert?.title ||
+        `${item.kindLabel || '监控'}提醒：${item.name}（${alert.customAlert?.message || item.statusText}）`;
     } else {
       title = `到期提醒：${item.name}（${item.expiryStatusText || item.statusText}）`;
     }
@@ -2017,11 +2258,18 @@ export function formatAlertNotification(alerts, todayKey) {
         ? '（节点订阅）'
         : item.kind === 'ai'
           ? `（AI · ${item.aiProviderLabel || item.aiProvider}）`
-          : '';
+          : item.isCustomKind
+            ? `（${item.kindLabel || item.kind}）`
+            : item.external?.sourceName
+              ? `（来自 ${item.external.sourceName}）`
+              : '';
     const parts = [
       `项目：${item.name}${kindTag}`,
       `告警：${alertTag(alert)} ${alertSummaryText(alert)}`,
     ];
+    if (item.external?.sourceName) {
+      parts.push(`来源：${item.external.sourceName}`);
+    }
     if (item.validDate) {
       parts.push(`到期日期：${item.expireDate}${item.expiryStatusText ? `（${item.expiryStatusText}）` : ''}`);
     } else if (item.kind === 'subscription' && item.subscription?.neverExpires) {
@@ -2033,8 +2281,20 @@ export function formatAlertNotification(alerts, todayKey) {
     if (item.kind === 'ai' && item.ai?.text) {
       parts.push(`额度状态：${item.ai.text}`);
     }
-    parts.push(`周期：${item.cycleLabel}${item.price ? ` · ${item.price}` : ''}`);
-    if (item.renewUrl) parts.push(`${item.kind === 'ai' ? '控制台链接' : '续费链接'}：${item.renewUrl}`);
+    if (Array.isArray(item.metrics) && item.metrics.length > 0) {
+      const mText = item.metrics
+        .slice(0, 4)
+        .map(m => `${m.label}${m.value ? ` ${m.value}` : ''}`)
+        .join(' · ');
+      if (mText) parts.push(`监控指标：${mText}`);
+    }
+    if (item.cycleMonths > 0 || item.price) {
+      parts.push(`周期：${item.cycleLabel}${item.price ? ` · ${item.price}` : ''}`);
+    }
+    if (item.renewUrl) {
+      const linkLabel = item.actionLabel || (item.kind === 'ai' ? '控制台链接' : '续费链接');
+      parts.push(`${linkLabel}：${item.renewUrl}`);
+    }
     if (item.note) parts.push(`备注：${item.note}`);
     return { title, message: parts.join('\n') };
   }
@@ -2043,15 +2303,17 @@ export function formatAlertNotification(alerts, todayKey) {
   const lines = alerts.map(alert => {
     const { item } = alert;
     const meta = [
+      item.isCustomKind ? item.kindLabel : '',
       item.validDate ? item.expireDate : item.subscription?.neverExpires ? '不限时' : '',
-      item.traffic?.compactText || item.ai?.compactText || '',
-      item.cycleLabel,
+      item.traffic?.compactText || item.ai?.compactText || item.hero?.compact || '',
+      item.cycleMonths > 0 ? item.cycleLabel : '',
       item.price,
     ]
       .filter(Boolean)
       .join(' · ');
     const base = `- ${alertTag(alert)} ${item.name}：${alertSummaryText(alert)}${meta ? `（${meta}）` : ''}`;
-    return item.renewUrl ? `${base}\n  ${item.kind === 'ai' ? '控制台' : '续费'}：${item.renewUrl}` : base;
+    const linkLabel = item.actionLabel || (item.kind === 'ai' ? '控制台' : '续费');
+    return item.renewUrl ? `${base}\n  ${linkLabel}：${item.renewUrl}` : base;
   });
   return { title, message: lines.join('\n') };
 }
@@ -2059,7 +2321,9 @@ export function formatAlertNotification(alerts, todayKey) {
 export function formatSummaryNotification(evaluated) {
   const { today, items, counts } = evaluated;
   const active = items.filter(
-    item => item.enabled && (item.validDate || item.kind === 'subscription' || item.kind === 'ai'),
+    item =>
+      item.enabled &&
+      (item.validDate || item.kind === 'subscription' || item.kind === 'ai' || item.isCustomKind || Boolean(item.external)),
   );
   const title =
     counts.urgent > 0
@@ -2076,8 +2340,9 @@ export function formatSummaryNotification(evaluated) {
   const header = `统计日期：${today.key} | 已过期 ${counts.expired} · 紧急 ${counts.critical} · 临期 ${counts.warning} · 正常 ${counts.normal}`;
   const lines = active.map(item => {
     const parts = [
+      item.isCustomKind ? item.kindLabel : '',
       item.validDate ? item.expireDate : item.subscription?.neverExpires ? '长期有效' : '',
-      item.traffic?.compactText || item.ai?.text || '',
+      item.traffic?.compactText || item.ai?.text || item.hero?.compact || '',
       item.price || '',
     ].filter(Boolean);
     return `- ${statusEmojiTag(item.status)} ${item.name}：${item.statusText}${parts.length > 0 ? `（${parts.join(' · ')}）` : ''}`;

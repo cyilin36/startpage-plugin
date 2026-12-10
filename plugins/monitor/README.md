@@ -1,6 +1,6 @@
 # 到期监控
 
-`ext-monitor` 是适用于 Startpage 1.3.0+ 的前后端一体监控插件：支持手动到期监控、**机场 / 节点订阅自动监控**与 **AI 订阅 / 额度监控**（首批适配 DeepSeek 与 OpenCode Go），通过「插件设置页」配置基础外观、订阅与 AI 同步参数及后台通知策略，通过首页侧边独立的「监控台」弹窗管理监控项目，并在首页以参考 macOS **台前调度（Stage Manager）** 的侧边 3D 透视叠卡与平滑切卡交互展示倒计时、流量余量及 AI 余额/配额使用率，同时在服务端后台定时同步与巡检、自动去重后联动[通知渠道](../notify/README.md)（`ext-notify`）推送告警。
+`ext-monitor` 是适用于 Startpage 1.3.0+ 的前后端一体监控插件：支持手动到期监控、**机场 / 节点订阅自动监控**、**AI 订阅 / 额度监控**（内置 DeepSeek 与 OpenCode Go，并支持其他插件动态扩展新平台）以及**跨插件监控项上报与自定义监控种类扩展**，通过「插件设置页」配置基础外观、订阅与 AI 同步参数及后台通知策略，通过首页侧边独立的「监控台」弹窗管理监控项目，并在首页以参考 macOS **台前调度（Stage Manager）** 的侧边 3D 透视叠卡与平滑切卡交互展示倒计时、流量余量、AI 余额/配额使用率及外部插件上报指标，同时在服务端后台定时同步与巡检、自动去重后联动[通知渠道](../notify/README.md)（`ext-notify`）推送告警。
 
 ## 核心能力
 
@@ -32,6 +32,10 @@
   - 服务端按配置间隔自动检查，到达提醒阈值（默认到期提前 `30, 7, 3, 1, 0` 天；默认流量已用 `80, 90, 95`%）或已过期/用尽时，通过 `startpage.ext-notify.send` 同进程通道批量推送提醒。
   - 提醒状态持久化在服务端 `plugin-storage` 中，同一到期日或流量档位只会触发一次通知，避免重复骚扰；续费顺延、修改到期日或月度流量重置后自动重置对应去重记录。
   - 支持每天 / 每周一汇总简报，并在设置页提供「立即同步全部订阅」「立即检查并推送提醒」与「立即发送一条汇总消息」动作按钮。
+- **跨插件适配与直接上报扩展**：
+  - 支持其他同进程后端插件通过 `node:diagnostics_channel` 向监控插件直接上报或提供监控项（主动推送 `startpage.ext-monitor.report.v1` + 声明式数据源 `startpage.ext-monitor.sources.v1` + 就绪广播 `startpage.ext-monitor.ready.v1`），既可上报已有的 `manual` / `subscription` / `ai` 监控项（无需暴露敏感订阅链接或 API Key），也可上报全新自定义 `kind`（支持自定义分类名、角标、主视觉指标、进度条、多行通用指标 `metrics`、附加字段 `fields` 与自定义告警 `alerts`）。
+  - 支持其他后端插件通过 `startpage.ext-monitor.ai-providers.v1` 注入新的 AI 订阅平台预设（类似 `ext-notify-push-lite`），动态呈现在监控台新建/编辑表单中并接入统一的同步、解析与阈值告警引擎。
+  - 用户可在监控台中为任意外部上报项单独覆盖「通知渠道」「提前提醒天数」与「启停状态」，且支持在来源插件暂未活跃时查看/清理持久化离线缓存。
 
 ## 配置说明
 
@@ -55,20 +59,147 @@
 
 > 若未安装 `ext-notify`，首页台前调度卡片、监控台弹窗、订阅同步与一键顺延等功能仍可正常使用；触发推送告警或汇总时会提示未检测到通知插件。
 
+## 跨插件适配与上报协议
+
+`ext-monitor` 通过 Node.js 内置 `node:diagnostics_channel` 暴露 4 个同进程扩展通道，供其他后端插件（例如长期通、NAS 状态、SSL 证书、新 AI 平台扩展等）零耦合接入：
+
+### 1. 主动推送监控项：`startpage.ext-monitor.report.v1`
+
+外部插件向 `channel('startpage.ext-monitor.report.v1')` 发布消息，支持以下 `action`：
+
+- `status`：查询监控插件当前是否就绪及已注册的外部源、AI 平台列表。
+- `replace`：按 `source` 原子替换该来源的全部监控项（单来源最多 100 项，全局外部项合计最多 500 项）。
+- `upsert`：按 `source` 增量新增或更新单条（`item`）或多条（`items`）监控项。
+- `remove`：按 `ids`（或 `all: true`）移除指定来源的监控项。
+
+通用控制参数：
+
+- `version`: 固定为 `1`。
+- `source`: 字符串或 `{ id, name?, pluginId? }`（`pluginId` 用于在卡片与监控台提供「来源设置」直达按钮）。
+- `persist`: 布尔值，设为 `true` 时将上报项快照持久化至 `ext-monitor` 存储；来源插件未挂载时仍可在界面展示为「离线缓存」并允许用户手动删除。
+- `triggerCheck`: 布尔值，设为 `true` 时在上报完成后立刻触发一次巡检与告警推送。
+- `signal`: 可选 `AbortSignal`（通常传入插件自身的生命周期信号），信号中止时自动卸载内存中的上报项。
+- `sync`: 可选 `(externalId, { signal, nowMs }) => Promise<void | { ok?: boolean, items?: object[], error?: string }>` 回调，支持用户在卡片/监控台点击「立即同步」触发刷新。
+- `syncIntervalMinutes`: 可选正整数（1–1440），配合后台巡检周期自动触发 `sync()`。
+- `respond`: 可选回调 `(result) => void`。
+
+示例（自定义种类 + 通用指标 + 自定义告警）：
+
+```js
+import { channel } from 'node:diagnostics_channel';
+
+const reportCh = channel('startpage.ext-monitor.report.v1');
+reportCh.publish({
+  version: 1,
+  action: 'replace',
+  source: { id: 'ext-ssl', name: 'SSL 证书助手', pluginId: 'ext-ssl' },
+  persist: true,
+  triggerCheck: true,
+  signal: lifecycle.signal,
+  items: [
+    {
+      externalId: 'example.com',
+      kind: 'ssl',
+      kindLabel: 'SSL 证书',
+      badge: 'TLS',
+      name: 'example.com 主站证书',
+      expireDate: '2027-01-15',
+      status: 'warning',
+      statusText: '即将到期',
+      hero: { value: '12', unit: '天有效', compact: '剩 12 天' },
+      progress: 0.85,
+      metrics: [
+        { key: 'days', label: '剩余有效期', value: '12 天', percent: 85, status: 'warning' },
+      ],
+      fields: [
+        { label: '签发机构', value: "Let's Encrypt" },
+        { label: '绑定域名', value: 'example.com', mono: true, copyValue: 'example.com' },
+      ],
+      alerts: [
+        { key: 'expiring-14d', level: 'warning', tag: '[证书临期]', message: '证书将在 12 天后过期' },
+      ],
+    },
+  ],
+  respond(res) {
+    // { ok: true, sourceId: 'ext-ssl', count: 1, ids: ['ext:ext-ssl:example.com'], skipped: [] }
+  },
+});
+```
+
+也支持直接上报已有种类，且不要求提供原始敏感凭据：
+- `kind: 'subscription'`：`subscriptionUrl` 可省略，直接上报 `subscription: { upload, download, used, total, remaining, expireTimestamp, neverExpires, lastSyncAt, lastSyncOk }` 即可参与流量进度展示与阈值告警。
+- `kind: 'ai'`：`aiApiKey` 可省略，`aiProvider` 可使用任意自定义平台标识，直接上报 `ai: { mode: 'balance' | 'quota', totalBalance, currency, windows, ... }` 即可展示余额/配额窗口并触发告警。
+
+### 2. 拉取式数据源适配器：`startpage.ext-monitor.sources.v1`
+
+外部插件订阅 `channel('startpage.ext-monitor.sources.v1')`，在 `query?.version === 1` 时调用 `query.provide(...)` 注册数据源：
+
+```js
+import { channel } from 'node:diagnostics_channel';
+
+channel('startpage.ext-monitor.sources.v1').subscribe(query => {
+  if (query?.version !== 1 || typeof query.provide !== 'function') return;
+  query.provide({
+    source: { id: 'ext-nas', name: 'NAS 监控', pluginId: 'ext-nas' },
+    signal: lifecycle.signal,
+    syncIntervalMinutes: 15,
+    getItems() {
+      return [/* 与 report.v1 相同结构的监控项数组 */];
+    },
+    async sync(externalId, { signal, nowMs }) {
+      // 可选：拉取最新状态，返回 { ok: true } 或 { ok: true, items: [...] }
+    },
+  });
+});
+```
+
+### 3. 监控插件就绪广播：`startpage.ext-monitor.ready.v1`
+
+当 `ext-monitor` 后于业务插件启动时，会在挂载完成并订阅好 `report.v1` 后向 `channel('startpage.ext-monitor.ready.v1')` 发布 `{ version: 1, ready: true, pluginId: 'ext-monitor', pluginVersion }`。主动推送型插件可同时订阅该通道以在监控插件重装/重载后自动补报数据。
+
+### 4. AI 平台预设适配器：`startpage.ext-monitor.ai-providers.v1`
+
+类似 `ext-notify-push-lite` 的扩展模式，外部插件可订阅 `channel('startpage.ext-monitor.ai-providers.v1')` 为监控台「AI 订阅」注入新的平台预设（不允许覆盖内置 `deepseek` 与 `opencode-go`）：
+
+```js
+import { channel } from 'node:diagnostics_channel';
+
+channel('startpage.ext-monitor.ai-providers.v1').subscribe(query => {
+  if (query?.version !== 1 || typeof query.provide !== 'function') return;
+  query.provide({
+    id: 'openrouter',
+    label: 'OpenRouter',
+    mode: 'balance', // 或 'quota'（quota 模式支持 rolling/weekly/monthly 及自定义窗口键）
+    modeTag: '按量余额',
+    defaultName: 'OpenRouter',
+    consoleUrl: 'https://openrouter.ai/settings/credits',
+    keyPlaceholder: 'sk-or-v1-…',
+    description: 'OpenRouter 账户剩余额度监控',
+    sourcePluginId: 'ext-monitor-openrouter',
+    signal: lifecycle.signal,
+    async fetch(apiKey, { signal, nowMs, timeoutMs }) {
+      // 返回 { ok: true, data: { currency: 'USD', totalBalance: 18.5, isAvailable: true } }
+      // 或 quota 模式：{ ok: true, data: { windows: { daily: { label: '每日', percent: 42, status: 'ok' } } } }
+    },
+  });
+});
+```
+
 ## 后端接口
 
 所有接口位于 `/api/plugins/ext-monitor/backend/` 下（沿用 Startpage 登录鉴权）：
 
-- `GET summary`：获取当前评估后的监控列表（包含监控项已保存的 `subscriptionUrl` 与 `aiApiKey` 以便监控台明文查看与编辑，不含代理地址）、各状态计数、外观/订阅配置及通知渠道实时联动状态。
+- `GET summary`：获取当前评估后的监控列表（含外部插件上报项与 `externalSources` 来源摘要、`ai.providers` 动态可用 AI 平台列表）、各状态计数、外观/订阅配置及通知渠道实时联动状态。
 - `GET notify/channels`：实时读取通知插件（`ext-notify`）中已配置的可用渠道列表与默认渠道配置。
 - `POST notify/default-profile`：传入 `{ profile }`，持久化监控台的默认通知渠道（传空字符串表示跟随通知插件默认）。
-- `POST items/save`：新增或编辑单个监控项（传入 `id` 为更新，省略为新建），支持 `kind`、`subscriptionUrl`、`subscriptionUserAgent`、`trafficRemindPercents` 与 `notifyProfiles` 字段，校验后持久化至服务端 `plugin-storage`。
-- `POST items/delete`：传入 `{ id }`，删除对应监控项并清理其提醒记录。
-- `POST items/toggle`：传入 `{ id, enabled }`，启停对应监控项。
+- `POST items/save`：新增或编辑单个监控项（传入 `id` 为更新，省略为新建）；若 `id` 为外部上报项（`ext:...`），则仅保存本地覆盖配置（`enabled`、`notifyProfiles`、`remindDays`）。
+- `POST items/delete`：传入 `{ id }`，删除对应监控项并清理其提醒记录（实时托管且未持久化的外部项会提示在来源插件中移除，持久化或离线缓存的外部项可直接删除）。
+- `POST items/toggle`：传入 `{ id, enabled }`，启停对应监控项（支持外部上报项的本地启停覆盖）。
 - `POST subscriptions/parse`：传入 `{ url?, itemId?, userAgent? }`，在服务端拉取并解析订阅到期时间、流量与面板元数据，返回脱敏预览信息。
 - `POST subscriptions/sync`：传入 `{ id?, draft? }`，强制同步单个或全部已启用订阅项（支持传入 `{ draft }` 预览设置页未保存的代理或 UA 参数）。
-- `POST ai/parse`：传入 `{ provider, apiKey?, itemId? }`，在服务端校验 API Key 并实时拉取 DeepSeek 余额或 OpenCode Go 多窗口配额，返回脱敏预览信息与默认名称/控制台链接。
+- `POST ai/parse`：传入 `{ provider, apiKey?, itemId? }`，在服务端校验 API Key 并实时拉取内置或扩展 AI 平台余额/配额，返回脱敏预览信息与默认名称/控制台链接。
 - `POST ai/sync`：传入 `{ id?, draft? }`，强制同步单个或全部已启用的 AI 订阅监控项。
+- `POST external/sync`：传入 `{ id?, sourceId? }`，触发指定外部上报项或全部可同步外部来源的 `sync()` 刷新。
 - `POST renew`：传入 `{ id }`，将对应周期性监控项的到期日期顺延一个周期并重置其到期提醒记录。
-- `POST check`：立即执行一次巡检（非草稿模式下会先同步到达同步周期的订阅，支持传入 `{ draft }` 预览设置页未保存的草稿参数）。
+- `POST check`：立即执行一次巡检（非草稿模式下会先同步到达同步周期的订阅、AI 与外部来源，支持传入 `{ draft }` 预览设置页未保存的草稿参数）。
 - `POST test-summary`：立即把当前汇总状态发送到通知渠道（支持 `{ draft }`）。

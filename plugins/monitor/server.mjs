@@ -1,10 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
 import {
+  EXTERNAL_ID_PREFIX,
+  MAX_ITEMS_PER_SOURCE,
+  MAX_TOTAL_EXTERNAL_ITEMS,
+  MONITOR_READY_CHANNEL,
+  MONITOR_REPORT_CHANNEL,
+  MONITOR_SOURCES_CHANNEL,
+  isExternalItemId,
+  makeExternalItemId,
+  normalizeExternalReportedItem,
+  normalizeSourceMeta,
+  parseExternalItemId,
+  queryExternalSources,
+} from './adapters.mjs';
+import {
   AI_QUOTA_WINDOW_LABELS,
   AI_QUOTA_WINDOW_ORDER,
+  MONITOR_AI_PROVIDERS_CHANNEL,
   fetchAiAccountInfo,
   getAiProviderSpec,
+  listAiProviderSpecs,
 } from './ai.mjs';
 import {
   NOTIFY_PRESET_LABELS,
@@ -18,15 +34,23 @@ import {
   formatSummaryNotification,
   normalizeAiSnapshot,
   normalizeMonitorItem,
+  normalizeRemindDaysInput,
   normalizeStoredItem,
   normalizeSubscriptionSnapshot,
   shouldSendDigest,
+  validateNotifyProfilesInput,
 } from './core.mjs';
 import { manifest, readLegacyItems, readMonitorConfig } from './settings.mjs';
 import { DEFAULT_SUBSCRIPTION_USER_AGENT, fetchSubscriptionInfo } from './subscription.mjs';
 
 export const NOTIFY_CHANNEL = 'startpage.ext-notify.send';
 export const NOTIFY_STATUS_CHANNEL = 'startpage.ext-notify.status';
+export {
+  MONITOR_REPORT_CHANNEL,
+  MONITOR_SOURCES_CHANNEL,
+  MONITOR_READY_CHANNEL,
+  MONITOR_AI_PROVIDERS_CHANNEL,
+};
 export { manifest };
 
 function isObject(value) {
@@ -201,6 +225,49 @@ function createChannelNotifier(timeoutMs) {
   };
 }
 
+function normalizeExternalOverrides(rawOverrides) {
+  if (!isObject(rawOverrides)) return {};
+  const out = {};
+  for (const [itemId, ov] of Object.entries(rawOverrides)) {
+    if (!isExternalItemId(itemId) || !isObject(ov)) continue;
+    const entry = {};
+    if (typeof ov.enabled === 'boolean') entry.enabled = ov.enabled;
+    if (Array.isArray(ov.notifyProfiles)) {
+      entry.notifyProfiles = ov.notifyProfiles
+        .filter(p => typeof p === 'string' && p.trim())
+        .map(p => p.trim())
+        .slice(0, 20);
+    }
+    if (typeof ov.remindDays === 'string') {
+      entry.remindDays = ov.remindDays.trim();
+    }
+    if (Object.keys(entry).length > 0) {
+      out[itemId] = entry;
+    }
+  }
+  return out;
+}
+
+function normalizeExternalItemsStore(rawExternalItems) {
+  if (!isObject(rawExternalItems)) return {};
+  const out = {};
+  for (const [rawSourceId, bucket] of Object.entries(rawExternalItems)) {
+    if (!isObject(bucket)) continue;
+    const source = normalizeSourceMeta(bucket.source ?? rawSourceId);
+    if (!source) continue;
+    const items = Array.isArray(bucket.items)
+      ? bucket.items.filter(isObject).slice(0, MAX_ITEMS_PER_SOURCE)
+      : [];
+    if (items.length === 0) continue;
+    out[source.id] = {
+      source,
+      updatedAt: typeof bucket.updatedAt === 'string' ? bucket.updatedAt : '',
+      items,
+    };
+  }
+  return out;
+}
+
 function normalizeStorage(rawDoc) {
   const raw = isObject(rawDoc?.data) ? rawDoc.data : isObject(rawDoc) ? rawDoc : {};
   const items = Array.isArray(raw.items)
@@ -209,6 +276,8 @@ function normalizeStorage(rawDoc) {
   return {
     itemsInitialized: raw.itemsInitialized === true,
     items,
+    externalItems: normalizeExternalItemsStore(raw.externalItems),
+    externalOverrides: normalizeExternalOverrides(raw.externalOverrides),
     defaultNotifyProfile: typeof raw.defaultNotifyProfile === 'string' ? raw.defaultNotifyProfile.trim() : '',
     defaultNotifyProfileInitialized: raw.defaultNotifyProfileInitialized === true,
     notified: isObject(raw.notified) ? { ...raw.notified } : {},
@@ -432,10 +501,15 @@ function buildAiParsedPreview(data, nowMs = Date.now()) {
 
   summaryLines.push(`平台：${providerLabel}`);
   const windowsOut = {};
-  for (const winKey of AI_QUOTA_WINDOW_ORDER) {
+  const rawWinKeys = isObject(data.windows) ? Object.keys(data.windows) : [];
+  const winKeys = [
+    ...AI_QUOTA_WINDOW_ORDER.filter(k => rawWinKeys.includes(k)),
+    ...rawWinKeys.filter(k => !AI_QUOTA_WINDOW_ORDER.includes(k)),
+  ];
+  for (const winKey of winKeys) {
     const w = data.windows?.[winKey];
     if (!w) continue;
-    const label = AI_QUOTA_WINDOW_LABELS[winKey] || winKey;
+    const label = (typeof w.label === 'string' && w.label.trim()) || AI_QUOTA_WINDOW_LABELS[winKey] || winKey;
     const reset = formatResetCountdown(w.resetsAt, nowMs);
     windowsOut[winKey] = {
       ...w,
@@ -445,7 +519,8 @@ function buildAiParsedPreview(data, nowMs = Date.now()) {
     };
     const statusLabel = w.status && w.status !== 'ok' ? ` · ${w.status}` : '';
     const resetSuffix = reset.text ? `（${reset.text}）` : '';
-    summaryLines.push(`${label}窗口：已用 ${Math.round(w.percent)}%${statusLabel}${resetSuffix}`);
+    const prefix = AI_QUOTA_WINDOW_LABELS[winKey] ? `${label}窗口` : label;
+    summaryLines.push(`${prefix}：已用 ${Math.round(w.percent)}%${statusLabel}${resetSuffix}`);
   }
 
   return {
@@ -516,6 +591,203 @@ export function createMonitorBackend(dependencies = {}) {
         let timer = null;
         let checkQueue = Promise.resolve();
         const unregister = [];
+        const pushedSources = new Map();
+        const sourceLastAutoSyncMs = new Map();
+        const reportChannel = channel(MONITOR_REPORT_CHANNEL);
+
+        function clearPushedSource(sourceId) {
+          const entry = pushedSources.get(sourceId);
+          if (!entry) return;
+          try {
+            entry.abortCleanup?.();
+          } catch {
+            /* ignore */
+          }
+          pushedSources.delete(sourceId);
+        }
+
+        function attachPushedSignal(sourceId, entry, signal) {
+          if (!signal || typeof signal.addEventListener !== 'function') return true;
+          if (signal.aborted) return false;
+          const onAbort = () => {
+            if (pushedSources.get(sourceId) === entry) {
+              clearPushedSource(sourceId);
+            }
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+          entry.abortCleanup = () => {
+            try {
+              signal.removeEventListener('abort', onAbort);
+            } catch {
+              /* ignore */
+            }
+          };
+          return true;
+        }
+
+        function applyExternalOverride(item, overrides) {
+          const ov = isObject(overrides?.[item.id]) ? overrides[item.id] : null;
+          if (!ov) return item;
+          return {
+            ...item,
+            ...(typeof ov.enabled === 'boolean' ? { enabled: ov.enabled } : {}),
+            ...(Array.isArray(ov.notifyProfiles) ? { notifyProfiles: [...ov.notifyProfiles] } : {}),
+            ...(typeof ov.remindDays === 'string' ? { remindDays: ov.remindDays } : {}),
+          };
+        }
+
+        function collectExternalItemsAndSources(storage) {
+          const nowIso = new Date(now()).toISOString();
+          const bySource = new Map();
+          const liveAdapters = queryExternalSources();
+
+          for (const adapter of liveAdapters) {
+            const srcId = adapter.source.id;
+            let rawList = [];
+            try {
+              const fetched = adapter.getItems();
+              if (Array.isArray(fetched)) rawList = fetched;
+            } catch {
+              rawList = [];
+            }
+            const itemsMap = new Map();
+            for (const rawItem of rawList) {
+              if (itemsMap.size >= MAX_ITEMS_PER_SOURCE) break;
+              const norm = normalizeExternalReportedItem(rawItem, adapter.source, {
+                nowIso,
+                canSync: typeof adapter.sync === 'function',
+                persisted: false,
+                stale: false,
+              });
+              if (norm.ok) {
+                itemsMap.set(norm.item.id, norm.item);
+              }
+            }
+            bySource.set(srcId, {
+              source: adapter.source,
+              mode: 'source',
+              canSync: typeof adapter.sync === 'function',
+              syncIntervalMinutes: adapter.syncIntervalMinutes,
+              stale: false,
+              persisted: false,
+              updatedAt: nowIso,
+              itemsMap,
+            });
+          }
+
+          for (const [srcId, pushed] of [...pushedSources.entries()]) {
+            if (pushed.signal?.aborted) {
+              clearPushedSource(srcId);
+              continue;
+            }
+            const existing = bySource.get(srcId);
+            if (existing) {
+              for (const [id, pushedItem] of pushed.itemsMap.entries()) {
+                if (existing.itemsMap.size >= MAX_ITEMS_PER_SOURCE && !existing.itemsMap.has(id)) break;
+                existing.itemsMap.set(id, {
+                  ...pushedItem,
+                  external: {
+                    ...pushedItem.external,
+                    canSync: existing.canSync || Boolean(pushed.sync),
+                    persisted: Boolean(pushed.persist),
+                    stale: false,
+                  },
+                });
+              }
+              if (pushed.sync) existing.canSync = true;
+              if (pushed.persist) existing.persisted = true;
+              if (pushed.syncIntervalMinutes && !existing.syncIntervalMinutes) {
+                existing.syncIntervalMinutes = pushed.syncIntervalMinutes;
+              }
+            } else {
+              const itemsMap = new Map();
+              for (const [id, pushedItem] of pushed.itemsMap.entries()) {
+                itemsMap.set(id, {
+                  ...pushedItem,
+                  external: {
+                    ...pushedItem.external,
+                    canSync: Boolean(pushed.sync),
+                    persisted: Boolean(pushed.persist),
+                    stale: false,
+                  },
+                });
+              }
+              bySource.set(srcId, {
+                source: pushed.source,
+                mode: 'push',
+                canSync: Boolean(pushed.sync),
+                syncIntervalMinutes: pushed.syncIntervalMinutes,
+                stale: false,
+                persisted: Boolean(pushed.persist),
+                updatedAt: pushed.updatedAt || nowIso,
+                itemsMap,
+              });
+            }
+          }
+
+          for (const [srcId, bucket] of Object.entries(storage.externalItems || {})) {
+            if (bySource.has(srcId)) continue;
+            const itemsMap = new Map();
+            for (const rawItem of bucket.items || []) {
+              if (itemsMap.size >= MAX_ITEMS_PER_SOURCE) break;
+              const norm = normalizeExternalReportedItem(rawItem, bucket.source, {
+                nowIso: bucket.updatedAt || nowIso,
+                canSync: false,
+                persisted: true,
+                stale: true,
+              });
+              if (norm.ok) {
+                itemsMap.set(norm.item.id, norm.item);
+              }
+            }
+            if (itemsMap.size > 0) {
+              bySource.set(srcId, {
+                source: bucket.source,
+                mode: 'persisted',
+                canSync: false,
+                syncIntervalMinutes: null,
+                stale: true,
+                persisted: true,
+                updatedAt: bucket.updatedAt || nowIso,
+                itemsMap,
+              });
+            }
+          }
+
+          const externalItems = [];
+          const externalSources = [];
+          for (const entry of bySource.values()) {
+            let sourceCount = 0;
+            for (const item of entry.itemsMap.values()) {
+              if (externalItems.length >= MAX_TOTAL_EXTERNAL_ITEMS) break;
+              externalItems.push(applyExternalOverride(item, storage.externalOverrides));
+              sourceCount++;
+            }
+            externalSources.push({
+              id: entry.source.id,
+              name: entry.source.name,
+              pluginId: entry.source.pluginId,
+              mode: entry.mode,
+              count: sourceCount,
+              canSync: entry.canSync,
+              syncIntervalMinutes: entry.syncIntervalMinutes,
+              persisted: entry.persisted,
+              stale: entry.stale,
+              updatedAt: entry.updatedAt,
+            });
+          }
+
+          return {
+            mergedItems: [...storage.items, ...externalItems],
+            externalSources,
+          };
+        }
+
+        function evaluateCurrentMonitorState(config, storage) {
+          const { mergedItems, externalSources } = collectExternalItemsAndSources(storage);
+          const evaluated = evaluateMonitorState(config, now(), mergedItems);
+          return { evaluated, externalSources, mergedItems };
+        }
 
         function getSavedConfig() {
           return currentCtx.config;
@@ -589,7 +861,7 @@ export function createMonitorBackend(dependencies = {}) {
           return next;
         }
 
-        function buildSummaryPayload(config, evaluated, storage) {
+        function buildSummaryPayload(config, evaluated, storage, externalSources = []) {
           const channelInfo = readNotifyChannelInfo();
           const defaultProfile = resolveDefaultProfile(config, storage);
           return {
@@ -606,7 +878,9 @@ export function createMonitorBackend(dependencies = {}) {
               syncIntervalMinutes: config.ai.syncIntervalMinutes,
               defaultBalanceRemindThresholds: config.ai.defaultBalanceRemindThresholds,
               defaultQuotaRemindPercents: config.ai.defaultQuotaRemindPercents,
+              providers: listAiProviderSpecs(),
             },
+            externalSources,
             notify: {
               enabled: config.notify.enabled,
               defaultProfile,
@@ -830,6 +1104,184 @@ export function createMonitorBackend(dependencies = {}) {
           };
         }
 
+        async function syncExternalSources(storage, { itemIds = null, sourceId = '', force = false } = {}) {
+          const nowMs = now();
+          const nowIso = new Date(nowMs).toISOString();
+          const liveAdapters = queryExternalSources();
+          const syncable = new Map();
+
+          for (const adapter of liveAdapters) {
+            if (typeof adapter.sync === 'function') {
+              syncable.set(adapter.source.id, {
+                source: adapter.source,
+                sync: adapter.sync,
+                syncIntervalMinutes: adapter.syncIntervalMinutes,
+                isPullAdapter: true,
+              });
+            }
+          }
+          for (const [srcId, pushed] of pushedSources.entries()) {
+            if (pushed.signal?.aborted) continue;
+            if (typeof pushed.sync === 'function') {
+              const existing = syncable.get(srcId);
+              syncable.set(srcId, {
+                source: pushed.source,
+                sync: pushed.sync,
+                syncIntervalMinutes: pushed.syncIntervalMinutes || existing?.syncIntervalMinutes || null,
+                isPullAdapter: existing?.isPullAdapter || false,
+              });
+            }
+          }
+
+          if (syncable.size === 0) {
+            return { attempted: 0, synced: 0, failed: 0, changed: false, results: [] };
+          }
+
+          const targets = [];
+          if (sourceId) {
+            const entry = syncable.get(sourceId);
+            if (entry) {
+              targets.push({ srcId: sourceId, entry, externalIds: [null] });
+            }
+          } else if (Array.isArray(itemIds) && itemIds.length > 0) {
+            const bySrc = new Map();
+            for (const fullId of itemIds) {
+              const parsed = parseExternalItemId(fullId);
+              if (!parsed) continue;
+              if (!syncable.has(parsed.sourceId)) continue;
+              if (!bySrc.has(parsed.sourceId)) bySrc.set(parsed.sourceId, []);
+              bySrc.get(parsed.sourceId).push(parsed.externalId);
+            }
+            for (const [srcId, extIds] of bySrc.entries()) {
+              targets.push({ srcId, entry: syncable.get(srcId), externalIds: extIds });
+            }
+          } else {
+            for (const [srcId, entry] of syncable.entries()) {
+              if (!force) {
+                if (!entry.syncIntervalMinutes) continue;
+                const lastMs = sourceLastAutoSyncMs.get(srcId) || 0;
+                if (nowMs - lastMs < entry.syncIntervalMinutes * 60_000) continue;
+              }
+              targets.push({ srcId, entry, externalIds: [null] });
+            }
+          }
+
+          if (targets.length === 0) {
+            return { attempted: 0, synced: 0, failed: 0, changed: false, results: [] };
+          }
+
+          let synced = 0;
+          let failed = 0;
+          let changed = false;
+          const results = [];
+
+          for (const { srcId, entry, externalIds } of targets) {
+            for (const extId of externalIds) {
+              if (!active || lifecycle.signal.aborted) break;
+              const ctrl = new AbortController();
+              let timedOut = false;
+              const onAbort = () => ctrl.abort();
+              lifecycle.signal.addEventListener('abort', onAbort, { once: true });
+              const syncTimer = setTimeout(() => {
+                timedOut = true;
+                ctrl.abort();
+              }, 30_000);
+
+              let res;
+              try {
+                res = await entry.sync(extId, { signal: ctrl.signal, nowMs: now() });
+              } catch (err) {
+                res = {
+                  ok: false,
+                  error: timedOut
+                    ? '外部监控同步超时'
+                    : err instanceof Error
+                      ? err.message
+                      : '外部监控同步失败',
+                };
+              } finally {
+                clearTimeout(syncTimer);
+                lifecycle.signal.removeEventListener('abort', onAbort);
+              }
+              if (!active) {
+                return { attempted: targets.length, synced, failed, changed: false, results };
+              }
+
+              sourceLastAutoSyncMs.set(srcId, now());
+
+              if (isObject(res) && res.ok === false) {
+                failed++;
+                results.push({
+                  sourceId: srcId,
+                  ...(extId ? { externalId: extId } : {}),
+                  name: entry.source.name,
+                  ok: false,
+                  error: typeof res.error === 'string' && res.error.trim() ? res.error.trim().slice(0, 300) : '同步失败',
+                });
+                continue;
+              }
+
+              const returnedItems = Array.isArray(res) ? res : isObject(res) && Array.isArray(res.items) ? res.items : null;
+              if (returnedItems) {
+                const pushed = pushedSources.get(srcId);
+                if (pushed || !entry.isPullAdapter) {
+                  const syncIso = new Date(now()).toISOString() || nowIso;
+                  const nextMap = extId && pushed ? new Map(pushed.itemsMap) : new Map();
+                  for (const rawItem of returnedItems) {
+                    if (nextMap.size >= MAX_ITEMS_PER_SOURCE && !extId) break;
+                    const norm = normalizeExternalReportedItem(rawItem, entry.source, {
+                      nowIso: syncIso,
+                      canSync: true,
+                      persisted: Boolean(pushed?.persist),
+                      stale: false,
+                    });
+                    if (norm.ok) {
+                      nextMap.set(norm.item.id, norm.item);
+                    }
+                  }
+                  const nextPushed = pushed
+                    ? { ...pushed, itemsMap: nextMap, updatedAt: syncIso }
+                    : {
+                        source: entry.source,
+                        itemsMap: nextMap,
+                        sync: entry.sync,
+                        syncIntervalMinutes: entry.syncIntervalMinutes,
+                        signal: null,
+                        abortCleanup: null,
+                        persist: Object.hasOwn(storage.externalItems, srcId),
+                        updatedAt: syncIso,
+                      };
+                  pushedSources.set(srcId, nextPushed);
+                  if (nextPushed.persist || Object.hasOwn(storage.externalItems, srcId)) {
+                    storage.externalItems[srcId] = {
+                      source: entry.source,
+                      updatedAt: syncIso,
+                      items: Array.from(nextMap.values()),
+                    };
+                    changed = true;
+                  }
+                }
+              }
+
+              synced++;
+              results.push({
+                sourceId: srcId,
+                ...(extId ? { externalId: extId } : {}),
+                name: entry.source.name,
+                ok: true,
+              });
+            }
+          }
+
+          return {
+            attempted: synced + failed,
+            synced,
+            failed,
+            changed,
+            results,
+          };
+        }
+
         async function runCheck({ draftConfig, isDraft = false, forceAlerts = true } = {}) {
           if (!active) {
             return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
@@ -839,6 +1291,7 @@ export function createMonitorBackend(dependencies = {}) {
 
           let syncReport = { attempted: 0, synced: 0, failed: 0, changed: false, results: [] };
           let aiSyncReport = { attempted: 0, synced: 0, failed: 0, changed: false, results: [] };
+          let extSyncReport = { attempted: 0, synced: 0, failed: 0, changed: false, results: [] };
           if (!isDraft) {
             syncReport = await syncSubscriptionItems(storage, config, { force: false });
             if (!active) {
@@ -848,10 +1301,15 @@ export function createMonitorBackend(dependencies = {}) {
             if (!active) {
               return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
             }
+            extSyncReport = await syncExternalSources(storage, { force: false });
+            if (!active) {
+              return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
+            }
           }
 
           const nowMs = now();
-          const evaluated = evaluateMonitorState(config, nowMs, storage.items);
+          const { mergedItems } = collectExternalItemsAndSources(storage);
+          const evaluated = evaluateMonitorState(config, nowMs, mergedItems);
           const due = collectDueAlerts(evaluated, storage);
           const shouldPersist = !isDraft;
 
@@ -1029,6 +1487,9 @@ export function createMonitorBackend(dependencies = {}) {
           if (aiSyncReport.attempted > 0) {
             syncParts.push(`AI ${aiSyncReport.synced}/${aiSyncReport.attempted}${aiSyncReport.failed > 0 ? `，失败 ${aiSyncReport.failed}` : ''}`);
           }
+          if (extSyncReport.attempted > 0) {
+            syncParts.push(`外部来源 ${extSyncReport.synced}/${extSyncReport.attempted}${extSyncReport.failed > 0 ? `，失败 ${extSyncReport.failed}` : ''}`);
+          }
           const syncSuffix = syncParts.length > 0 ? `（已同步 ${syncParts.join('；')}）` : '';
           if (!config.notify.enabled) {
             tone = 'info';
@@ -1056,6 +1517,7 @@ export function createMonitorBackend(dependencies = {}) {
             digestSent,
             syncReport,
             aiSyncReport,
+            extSyncReport,
             counts: evaluated.counts,
           };
         }
@@ -1070,7 +1532,7 @@ export function createMonitorBackend(dependencies = {}) {
           const draftConfig = isObject(payload?.draft) ? payload.draft : undefined;
           const config = readMonitorConfig(draftConfig ?? getSavedConfig());
           const storage = await readStorage();
-          const evaluated = evaluateMonitorState(config, now(), storage.items);
+          const { evaluated } = evaluateCurrentMonitorState(config, storage);
           const summary = formatSummaryNotification(evaluated);
           const requestedProfile = typeof payload?.profile === 'string' ? payload.profile.trim() : '';
           const targetProfile = requestedProfile || resolveDefaultProfile(config, storage) || '';
@@ -1216,7 +1678,7 @@ export function createMonitorBackend(dependencies = {}) {
           }
 
           if (report.attempted === 0) {
-            const evaluated = evaluateMonitorState(config, now(), storage.items);
+            const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
             return {
               ok: true,
               tone: 'info',
@@ -1224,7 +1686,7 @@ export function createMonitorBackend(dependencies = {}) {
               synced: 0,
               failed: 0,
               message: '当前没有已启用的节点订阅监控项。',
-              summary: buildSummaryPayload(config, evaluated, storage),
+              summary: buildSummaryPayload(config, evaluated, storage, externalSources),
             };
           }
 
@@ -1243,8 +1705,8 @@ export function createMonitorBackend(dependencies = {}) {
             }
           }
 
-          const evaluated = evaluateMonitorState(config, now(), storage.items);
-          const summary = buildSummaryPayload(config, evaluated, storage);
+          const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
+          const summary = buildSummaryPayload(config, evaluated, storage, externalSources);
 
           if (targetId && report.failed > 0) {
             const errText = report.results[0]?.error || '订阅同步失败';
@@ -1307,7 +1769,8 @@ export function createMonitorBackend(dependencies = {}) {
 
           const spec = getAiProviderSpec(provider);
           if (!spec) {
-            return { status: 400, body: { ok: false, error: '请选择有效的 AI 平台（DeepSeek 或 OpenCode Go）。' } };
+            const availableLabels = listAiProviderSpecs().map(s => s.label).join('、');
+            return { status: 400, body: { ok: false, error: `请选择有效的 AI 平台（${availableLabels}）。` } };
           }
           if (!apiKey) {
             return { status: 400, body: { ok: false, error: `请输入 ${spec.label} API Key。` } };
@@ -1373,7 +1836,7 @@ export function createMonitorBackend(dependencies = {}) {
           }
 
           if (report.attempted === 0) {
-            const evaluated = evaluateMonitorState(config, now(), storage.items);
+            const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
             return {
               ok: true,
               tone: 'info',
@@ -1381,7 +1844,7 @@ export function createMonitorBackend(dependencies = {}) {
               synced: 0,
               failed: 0,
               message: '当前没有已启用的 AI 订阅监控项。',
-              summary: buildSummaryPayload(config, evaluated, storage),
+              summary: buildSummaryPayload(config, evaluated, storage, externalSources),
             };
           }
 
@@ -1400,8 +1863,8 @@ export function createMonitorBackend(dependencies = {}) {
             }
           }
 
-          const evaluated = evaluateMonitorState(config, now(), storage.items);
-          const summary = buildSummaryPayload(config, evaluated, storage);
+          const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
+          const summary = buildSummaryPayload(config, evaluated, storage, externalSources);
 
           if (targetId && report.failed > 0) {
             const errText = report.results[0]?.error || 'AI 监控同步失败';
@@ -1440,6 +1903,102 @@ export function createMonitorBackend(dependencies = {}) {
           };
         }
 
+        async function handleSyncExternal(payload) {
+          if (!active) {
+            return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
+          }
+          if (payload !== undefined && !isObject(payload)) {
+            return { ok: false, code: 'invalid-request', tone: 'error', error: '请求参数无效。', message: '请求参数无效。' };
+          }
+          const config = readMonitorConfig(getSavedConfig());
+          const storage = await readStorage();
+          const targetId = typeof payload?.id === 'string' && payload.id.trim() ? payload.id.trim() : '';
+          const sourceId = typeof payload?.sourceId === 'string' && payload.sourceId.trim() ? payload.sourceId.trim() : '';
+
+          if (targetId) {
+            const { mergedItems } = collectExternalItemsAndSources(storage);
+            const found = mergedItems.find(it => it.id === targetId);
+            if (!found) {
+              return { ok: false, code: 'not-found', tone: 'error', error: '未找到对应的监控项。', message: '未找到对应的监控项。' };
+            }
+            if (!found.external?.canSync) {
+              return { ok: false, code: 'invalid-request', tone: 'error', error: '该外部监控项不支持主动同步。', message: '该外部监控项不支持主动同步。' };
+            }
+          }
+
+          const report = await syncExternalSources(storage, {
+            itemIds: targetId ? [targetId] : null,
+            sourceId,
+            force: true,
+          });
+          if (!active) {
+            return { ok: false, code: 'stopped', tone: 'error', error: '监控插件已停止。', message: '监控插件已停止。' };
+          }
+
+          if (report.changed) {
+            try {
+              await writeStorageOrThrow(storage);
+            } catch (error) {
+              const errRes = storageErrorResponse(error);
+              return {
+                ok: false,
+                code: 'storage-error',
+                tone: 'error',
+                error: errRes.body.error,
+                message: errRes.body.error,
+              };
+            }
+          }
+
+          const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
+          const summary = buildSummaryPayload(config, evaluated, storage, externalSources);
+
+          if (report.attempted === 0) {
+            return {
+              ok: true,
+              tone: 'info',
+              attempted: 0,
+              synced: 0,
+              failed: 0,
+              message: '当前没有支持主动同步的外部监控来源。',
+              summary,
+            };
+          }
+
+          if (report.failed > 0 && report.synced === 0) {
+            const errText = report.results[0]?.error || '外部监控同步失败';
+            return {
+              ok: false,
+              code: 'sync-failed',
+              tone: 'error',
+              attempted: report.attempted,
+              synced: report.synced,
+              failed: report.failed,
+              results: report.results,
+              error: errText,
+              message: `同步失败：${errText}`,
+              summary,
+            };
+          }
+
+          const tone = report.failed === 0 ? 'success' : 'warn';
+          const message =
+            report.failed === 0
+              ? `已同步 ${report.synced} 个外部监控来源`
+              : `外部监控同步完成：成功 ${report.synced}，失败 ${report.failed}`;
+
+          return {
+            ok: true,
+            tone,
+            attempted: report.attempted,
+            synced: report.synced,
+            failed: report.failed,
+            results: report.results,
+            message,
+            summary,
+          };
+        }
+
         async function handleSaveItem(payload) {
           if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
           if (!isObject(payload)) {
@@ -1448,6 +2007,46 @@ export function createMonitorBackend(dependencies = {}) {
 
           const storage = await readStorage();
           const targetId = typeof payload.id === 'string' && payload.id.trim() ? payload.id.trim() : '';
+
+          if (targetId && isExternalItemId(targetId)) {
+            const { mergedItems } = collectExternalItemsAndSources(storage);
+            const found = mergedItems.find(it => it.id === targetId);
+            if (!found) {
+              return { status: 404, body: { ok: false, error: '未找到对应的外部监控项。' } };
+            }
+            const notifyRes = validateNotifyProfilesInput(payload);
+            if (!notifyRes.ok) {
+              return { status: 400, body: { ok: false, error: notifyRes.error } };
+            }
+            const remindRes = normalizeRemindDaysInput(payload.remindDays);
+            if (!remindRes.ok) {
+              return { status: 400, body: { ok: false, error: remindRes.error } };
+            }
+            const enabled = payload.enabled !== false;
+            storage.externalOverrides[targetId] = {
+              enabled,
+              notifyProfiles: notifyRes.value,
+              remindDays: remindRes.value,
+            };
+            try {
+              await writeStorageOrThrow(storage);
+            } catch (error) {
+              return storageErrorResponse(error);
+            }
+            const config = readMonitorConfig(getSavedConfig());
+            const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
+            const evaluatedItem = evaluated.items.find(it => it.id === targetId) || null;
+            return {
+              status: 200,
+              body: {
+                ok: true,
+                item: evaluatedItem,
+                message: `已保存「${found.name || targetId}」通知配置`,
+                summary: buildSummaryPayload(config, evaluated, storage, externalSources),
+              },
+            };
+          }
+
           const timestamp = new Date(now()).toISOString();
           let savedItem;
           let existing = null;
@@ -1585,7 +2184,7 @@ export function createMonitorBackend(dependencies = {}) {
             return storageErrorResponse(error);
           }
 
-          const evaluated = evaluateMonitorState(config, now(), storage.items);
+          const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
           const evaluatedItem = evaluated.items.find(item => item.id === savedItem.id) || null;
           const baseMsg = targetId ? `已保存「${savedItem.name}」` : `已添加「${savedItem.name}」`;
           return {
@@ -1594,7 +2193,7 @@ export function createMonitorBackend(dependencies = {}) {
               ok: true,
               item: evaluatedItem,
               message: syncNotice ? `${baseMsg}（${syncNoticePrefix}：${syncNotice}）` : baseMsg,
-              summary: buildSummaryPayload(config, evaluated, storage),
+              summary: buildSummaryPayload(config, evaluated, storage, externalSources),
             },
           };
         }
@@ -1606,6 +2205,85 @@ export function createMonitorBackend(dependencies = {}) {
           }
           const targetId = payload.id.trim();
           const storage = await readStorage();
+
+          if (isExternalItemId(targetId)) {
+            const { mergedItems } = collectExternalItemsAndSources(storage);
+            const found = mergedItems.find(it => it.id === targetId);
+            if (!found) {
+              return { status: 404, body: { ok: false, error: '未找到对应的监控项。' } };
+            }
+            const parsedId = parseExternalItemId(targetId);
+            const srcId = parsedId?.sourceId || found.external?.sourceId || '';
+            const bucket = srcId ? storage.externalItems?.[srcId] : null;
+            const inPersistedBucket = Boolean(
+              bucket &&
+                Array.isArray(bucket.items) &&
+                bucket.items.some(rawIt => {
+                  const extId =
+                    typeof rawIt.external?.externalId === 'string'
+                      ? rawIt.external.externalId
+                      : typeof rawIt.externalId === 'string'
+                        ? rawIt.externalId
+                        : rawIt.id;
+                  const full = rawIt.id === targetId ? rawIt.id : makeExternalItemId(srcId, extId);
+                  return full === targetId;
+                }),
+            );
+            if (!inPersistedBucket && !found.external?.stale) {
+              return {
+                status: 400,
+                body: { ok: false, error: '该监控项由来源插件实时托管，请先停用或在来源插件中移除。' },
+              };
+            }
+            if (bucket && Array.isArray(bucket.items)) {
+              const remaining = bucket.items.filter(rawIt => {
+                const extId =
+                  typeof rawIt.external?.externalId === 'string'
+                    ? rawIt.external.externalId
+                    : typeof rawIt.externalId === 'string'
+                      ? rawIt.externalId
+                      : rawIt.id;
+                const full = rawIt.id === targetId ? rawIt.id : makeExternalItemId(srcId, extId);
+                return full !== targetId;
+              });
+              if (remaining.length > 0) {
+                storage.externalItems[srcId] = { ...bucket, items: remaining };
+              } else {
+                delete storage.externalItems[srcId];
+              }
+            }
+            const hasPullSource = queryExternalSources().some(s => s.source.id === srcId);
+            if (!hasPullSource && pushedSources.has(srcId)) {
+              const pushed = pushedSources.get(srcId);
+              pushed.itemsMap.delete(targetId);
+              if (pushed.itemsMap.size === 0) {
+                clearPushedSource(srcId);
+              }
+            }
+            if (Object.hasOwn(storage.externalOverrides, targetId)) {
+              delete storage.externalOverrides[targetId];
+            }
+            if (Object.hasOwn(storage.notified, targetId)) {
+              delete storage.notified[targetId];
+            }
+            try {
+              await writeStorageOrThrow(storage);
+            } catch (error) {
+              return storageErrorResponse(error);
+            }
+            const config = readMonitorConfig(getSavedConfig());
+            const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
+            return {
+              status: 200,
+              body: {
+                ok: true,
+                id: targetId,
+                message: `已删除「${found.name || targetId}」`,
+                summary: buildSummaryPayload(config, evaluated, storage, externalSources),
+              },
+            };
+          }
+
           const index = storage.items.findIndex(item => item.id === targetId);
           if (index < 0) {
             return { status: 404, body: { ok: false, error: '未找到对应的监控项。' } };
@@ -1624,14 +2302,14 @@ export function createMonitorBackend(dependencies = {}) {
           }
 
           const config = readMonitorConfig(getSavedConfig());
-          const evaluated = evaluateMonitorState(config, now(), storage.items);
+          const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
           return {
             status: 200,
             body: {
               ok: true,
               id: targetId,
               message: `已删除「${removed.name || targetId}」`,
-              summary: buildSummaryPayload(config, evaluated, storage),
+              summary: buildSummaryPayload(config, evaluated, storage, externalSources),
             },
           };
         }
@@ -1648,6 +2326,36 @@ export function createMonitorBackend(dependencies = {}) {
           }
           const targetId = payload.id.trim();
           const storage = await readStorage();
+
+          if (isExternalItemId(targetId)) {
+            const { mergedItems } = collectExternalItemsAndSources(storage);
+            const found = mergedItems.find(it => it.id === targetId);
+            if (!found) {
+              return { status: 404, body: { ok: false, error: '未找到对应的外部监控项。' } };
+            }
+            storage.externalOverrides[targetId] = {
+              ...(storage.externalOverrides[targetId] || {}),
+              enabled: payload.enabled,
+            };
+            try {
+              await writeStorageOrThrow(storage);
+            } catch (error) {
+              return storageErrorResponse(error);
+            }
+            const config = readMonitorConfig(getSavedConfig());
+            const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
+            return {
+              status: 200,
+              body: {
+                ok: true,
+                id: targetId,
+                enabled: payload.enabled,
+                message: `已${payload.enabled ? '启用' : '停用'}「${found.name || targetId}」`,
+                summary: buildSummaryPayload(config, evaluated, storage, externalSources),
+              },
+            };
+          }
+
           const index = storage.items.findIndex(item => item.id === targetId);
           if (index < 0) {
             return { status: 404, body: { ok: false, error: '未找到对应的监控项。' } };
@@ -1668,7 +2376,7 @@ export function createMonitorBackend(dependencies = {}) {
           }
 
           const config = readMonitorConfig(getSavedConfig());
-          const evaluated = evaluateMonitorState(config, now(), storage.items);
+          const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
           return {
             status: 200,
             body: {
@@ -1676,7 +2384,7 @@ export function createMonitorBackend(dependencies = {}) {
               id: targetId,
               enabled: payload.enabled,
               message: `已${payload.enabled ? '启用' : '停用'}「${updatedItem.name || targetId}」`,
-              summary: buildSummaryPayload(config, evaluated, storage),
+              summary: buildSummaryPayload(config, evaluated, storage, externalSources),
             },
           };
         }
@@ -1725,7 +2433,7 @@ export function createMonitorBackend(dependencies = {}) {
           }
 
           const config = readMonitorConfig(getSavedConfig());
-          const evaluated = evaluateMonitorState(config, now(), storage.items);
+          const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
           return {
             status: 200,
             body: {
@@ -1734,7 +2442,7 @@ export function createMonitorBackend(dependencies = {}) {
               previousExpireDate,
               expireDate: nextExpireDate,
               message: `已顺延「${currentItem.name || targetId}」至 ${nextExpireDate}`,
-              summary: buildSummaryPayload(config, evaluated, storage),
+              summary: buildSummaryPayload(config, evaluated, storage, externalSources),
             },
           };
         }
@@ -1757,14 +2465,14 @@ export function createMonitorBackend(dependencies = {}) {
             return storageErrorResponse(error);
           }
           const config = readMonitorConfig(getSavedConfig());
-          const evaluated = evaluateMonitorState(config, now(), storage.items);
+          const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
           return {
             status: 200,
             body: {
               ok: true,
               defaultProfile: profile,
               message: profile ? `已将默认通知渠道设为「${profile}」` : '已设为跟随通知插件默认渠道',
-              summary: buildSummaryPayload(config, evaluated, storage),
+              summary: buildSummaryPayload(config, evaluated, storage, externalSources),
             },
           };
         }
@@ -1805,8 +2513,8 @@ export function createMonitorBackend(dependencies = {}) {
             }
             const config = readMonitorConfig(getSavedConfig());
             const storage = await enqueue(() => readStorage());
-            const evaluated = evaluateMonitorState(config, now(), storage.items);
-            reply(res, 200, buildSummaryPayload(config, evaluated, storage));
+            const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
+            reply(res, 200, buildSummaryPayload(config, evaluated, storage, externalSources));
           }),
         );
 
@@ -1940,6 +2648,20 @@ export function createMonitorBackend(dependencies = {}) {
         );
 
         unregister.push(
+          ctx.route('POST', 'external/sync', async (req, res) => {
+            let payload;
+            try {
+              payload = await readPayload(req, { allowEmpty: true });
+            } catch {
+              reply(res, 400, { ok: false, tone: 'error', error: '请求参数无效。', message: '请求参数无效。' });
+              return;
+            }
+            const result = await enqueue(() => handleSyncExternal(payload));
+            reply(res, statusCodeForAction(result), result);
+          }),
+        );
+
+        unregister.push(
           ctx.route('POST', 'check', async (req, res) => {
             let payload;
             try {
@@ -1992,6 +2714,412 @@ export function createMonitorBackend(dependencies = {}) {
           );
         }
 
+        function safeRespond(envelope, payload) {
+          if (typeof envelope?.respond !== 'function') return;
+          try {
+            envelope.respond(payload);
+          } catch {
+            /* Caller errors must not escape diagnostics_channel. */
+          }
+        }
+
+        function summarizeLiveSourcesSync() {
+          const seen = new Set();
+          const list = [];
+          for (const adapter of queryExternalSources()) {
+            seen.add(adapter.source.id);
+            list.push({
+              id: adapter.source.id,
+              name: adapter.source.name,
+              pluginId: adapter.source.pluginId,
+              mode: 'source',
+              canSync: typeof adapter.sync === 'function',
+            });
+          }
+          for (const [srcId, pushed] of pushedSources.entries()) {
+            if (pushed.signal?.aborted || seen.has(srcId)) continue;
+            seen.add(srcId);
+            list.push({
+              id: srcId,
+              name: pushed.source.name,
+              pluginId: pushed.source.pluginId,
+              mode: 'push',
+              count: pushed.itemsMap.size,
+              canSync: typeof pushed.sync === 'function',
+              persisted: Boolean(pushed.persist),
+            });
+          }
+          return list;
+        }
+
+        const handleReportEnvelope = envelope => {
+          if (!active || !isObject(envelope) || envelope.version !== 1) return;
+          const action = typeof envelope.action === 'string' ? envelope.action.trim() : '';
+
+          if (action === 'status') {
+            safeRespond(envelope, {
+              ok: true,
+              version: manifest.version,
+              protocolVersion: 1,
+              mounted: active,
+              sources: summarizeLiveSourcesSync(),
+              aiProviders: listAiProviderSpecs().map(p => p.id),
+            });
+            return;
+          }
+
+          const source = normalizeSourceMeta(envelope.source);
+          if (!source) {
+            safeRespond(envelope, { ok: false, code: 'invalid-request', error: '外部监控来源标识无效。' });
+            return;
+          }
+
+          const nowIso = new Date(now()).toISOString();
+
+          if (action === 'replace') {
+            if (!Array.isArray(envelope.items)) {
+              safeRespond(envelope, { ok: false, code: 'invalid-request', error: 'items 必须为数组。' });
+              return;
+            }
+            if (envelope.signal?.aborted) {
+              safeRespond(envelope, { ok: false, code: 'aborted', error: '上报通道信号已取消。' });
+              return;
+            }
+            const prevEntry = pushedSources.get(source.id);
+            const persist =
+              typeof envelope.persist === 'boolean' ? envelope.persist : Boolean(prevEntry?.persist);
+            const syncFn = typeof envelope.sync === 'function' ? envelope.sync : null;
+            const syncIntervalMinutes =
+              typeof envelope.syncIntervalMinutes === 'number' &&
+              Number.isFinite(envelope.syncIntervalMinutes) &&
+              envelope.syncIntervalMinutes > 0
+                ? Math.min(1440, Math.max(1, Math.trunc(envelope.syncIntervalMinutes)))
+                : null;
+
+            const itemsMap = new Map();
+            const skipped = [];
+            for (let i = 0; i < envelope.items.length; i++) {
+              if (itemsMap.size >= MAX_ITEMS_PER_SOURCE) {
+                skipped.push({ index: i, error: `单来源最多上报 ${MAX_ITEMS_PER_SOURCE} 个监控项。` });
+                continue;
+              }
+              const norm = normalizeExternalReportedItem(envelope.items[i], source, {
+                nowIso,
+                canSync: Boolean(syncFn),
+                persisted: persist,
+                stale: false,
+              });
+              if (norm.ok) {
+                itemsMap.set(norm.item.id, norm.item);
+              } else {
+                skipped.push({ index: i, error: norm.error });
+              }
+            }
+
+            clearPushedSource(source.id);
+            const nextEntry = {
+              source,
+              itemsMap,
+              sync: syncFn,
+              syncIntervalMinutes,
+              signal: envelope.signal || null,
+              abortCleanup: null,
+              persist,
+              updatedAt: nowIso,
+            };
+            if (!attachPushedSignal(source.id, nextEntry, envelope.signal)) {
+              safeRespond(envelope, { ok: false, code: 'aborted', error: '上报通道信号已取消。' });
+              return;
+            }
+            pushedSources.set(source.id, nextEntry);
+
+            const responsePayload = {
+              ok: true,
+              sourceId: source.id,
+              count: itemsMap.size,
+              ids: Array.from(itemsMap.keys()),
+              skipped,
+            };
+
+            const needsStorageOrCheck =
+              typeof envelope.persist === 'boolean' || Boolean(prevEntry?.persist) || envelope.triggerCheck === true;
+            if (!needsStorageOrCheck) {
+              safeRespond(envelope, responsePayload);
+              return;
+            }
+
+            void enqueue(async () => {
+              if (!active) return;
+              const storage = await readStorage();
+              let storageChanged = false;
+              if (persist) {
+                if (itemsMap.size > 0) {
+                  storage.externalItems[source.id] = {
+                    source,
+                    updatedAt: nowIso,
+                    items: Array.from(itemsMap.values()),
+                  };
+                } else {
+                  delete storage.externalItems[source.id];
+                }
+                storageChanged = true;
+              } else if (envelope.persist === false && Object.hasOwn(storage.externalItems, source.id)) {
+                delete storage.externalItems[source.id];
+                storageChanged = true;
+              }
+              if (storageChanged) {
+                await writeStorage(storage);
+              }
+              if (envelope.triggerCheck === true) {
+                const cfg = readMonitorConfig(getSavedConfig());
+                await runCheck({ forceAlerts: cfg.notify.enabled });
+              }
+            }).then(
+              () => safeRespond(envelope, responsePayload),
+              err =>
+                safeRespond(envelope, {
+                  ok: false,
+                  code: 'storage-error',
+                  error: err instanceof Error ? err.message : '保存外部监控项失败。',
+                }),
+            );
+            return;
+          }
+
+          if (action === 'upsert') {
+            const rawList = Array.isArray(envelope.items)
+              ? envelope.items
+              : isObject(envelope.item)
+                ? [envelope.item]
+                : null;
+            if (!rawList) {
+              safeRespond(envelope, { ok: false, code: 'invalid-request', error: '缺少 item 或 items 参数。' });
+              return;
+            }
+            if (envelope.signal?.aborted) {
+              safeRespond(envelope, { ok: false, code: 'aborted', error: '上报通道信号已取消。' });
+              return;
+            }
+
+            const prevEntry = pushedSources.get(source.id);
+            const persist =
+              typeof envelope.persist === 'boolean' ? envelope.persist : Boolean(prevEntry?.persist);
+            const syncFn =
+              typeof envelope.sync === 'function'
+                ? envelope.sync
+                : envelope.sync === null
+                  ? null
+                  : prevEntry?.sync || null;
+            const syncIntervalMinutes =
+              typeof envelope.syncIntervalMinutes === 'number' &&
+              Number.isFinite(envelope.syncIntervalMinutes) &&
+              envelope.syncIntervalMinutes > 0
+                ? Math.min(1440, Math.max(1, Math.trunc(envelope.syncIntervalMinutes)))
+                : prevEntry?.syncIntervalMinutes || null;
+
+            const itemsMap = new Map(prevEntry?.itemsMap || []);
+            const upsertedIds = [];
+            const skipped = [];
+
+            for (let i = 0; i < rawList.length; i++) {
+              const norm = normalizeExternalReportedItem(rawList[i], source, {
+                nowIso,
+                canSync: Boolean(syncFn),
+                persisted: persist,
+                stale: false,
+              });
+              if (!norm.ok) {
+                skipped.push({ index: i, error: norm.error });
+                continue;
+              }
+              if (!itemsMap.has(norm.item.id) && itemsMap.size >= MAX_ITEMS_PER_SOURCE) {
+                skipped.push({ index: i, error: `单来源最多上报 ${MAX_ITEMS_PER_SOURCE} 个监控项。` });
+                continue;
+              }
+              itemsMap.set(norm.item.id, norm.item);
+              upsertedIds.push(norm.item.id);
+            }
+
+            if (prevEntry && prevEntry.signal !== (envelope.signal ?? prevEntry.signal)) {
+              clearPushedSource(source.id);
+            }
+            const nextEntry = {
+              source,
+              itemsMap,
+              sync: syncFn,
+              syncIntervalMinutes,
+              signal: envelope.signal ?? prevEntry?.signal ?? null,
+              abortCleanup: prevEntry?.abortCleanup || null,
+              persist,
+              updatedAt: nowIso,
+            };
+            if (envelope.signal && (!prevEntry || prevEntry.signal !== envelope.signal)) {
+              if (!attachPushedSignal(source.id, nextEntry, envelope.signal)) {
+                safeRespond(envelope, { ok: false, code: 'aborted', error: '上报通道信号已取消。' });
+                return;
+              }
+            }
+            pushedSources.set(source.id, nextEntry);
+
+            const responsePayload = {
+              ok: true,
+              sourceId: source.id,
+              count: itemsMap.size,
+              ids: upsertedIds,
+              skipped,
+            };
+
+            const needsStorageOrCheck = persist || envelope.persist === false || envelope.triggerCheck === true;
+            if (!needsStorageOrCheck) {
+              safeRespond(envelope, responsePayload);
+              return;
+            }
+
+            void enqueue(async () => {
+              if (!active) return;
+              const storage = await readStorage();
+              let storageChanged = false;
+              if (persist) {
+                storage.externalItems[source.id] = {
+                  source,
+                  updatedAt: nowIso,
+                  items: Array.from(itemsMap.values()),
+                };
+                storageChanged = true;
+              } else if (envelope.persist === false && Object.hasOwn(storage.externalItems, source.id)) {
+                delete storage.externalItems[source.id];
+                storageChanged = true;
+              }
+              if (storageChanged) {
+                await writeStorage(storage);
+              }
+              if (envelope.triggerCheck === true) {
+                const cfg = readMonitorConfig(getSavedConfig());
+                await runCheck({ forceAlerts: cfg.notify.enabled });
+              }
+            }).then(
+              () => safeRespond(envelope, responsePayload),
+              err =>
+                safeRespond(envelope, {
+                  ok: false,
+                  code: 'storage-error',
+                  error: err instanceof Error ? err.message : '保存外部监控项失败。',
+                }),
+            );
+            return;
+          }
+
+          if (action === 'remove') {
+            const removeAll =
+              envelope.all === true || (!Array.isArray(envelope.ids) && typeof envelope.id !== 'string');
+            const targetIds = new Set();
+            if (!removeAll) {
+              const rawIds = Array.isArray(envelope.ids) ? envelope.ids : [envelope.id];
+              for (const rawId of rawIds) {
+                if (typeof rawId !== 'string' || !rawId.trim()) continue;
+                const trimmed = rawId.trim();
+                const prefix = `${EXTERNAL_ID_PREFIX}${source.id}:`;
+                const full = trimmed.startsWith(prefix)
+                  ? trimmed
+                  : makeExternalItemId(source.id, trimmed);
+                if (full) targetIds.add(full);
+              }
+            }
+
+            const prevEntry = pushedSources.get(source.id);
+            const removed = [];
+            if (prevEntry) {
+              if (removeAll) {
+                removed.push(...prevEntry.itemsMap.keys());
+                clearPushedSource(source.id);
+              } else {
+                for (const id of targetIds) {
+                  if (prevEntry.itemsMap.delete(id)) {
+                    removed.push(id);
+                  }
+                }
+                if (prevEntry.itemsMap.size === 0) {
+                  clearPushedSource(source.id);
+                }
+              }
+            }
+
+            void enqueue(async () => {
+              if (!active) return;
+              const storage = await readStorage();
+              let changed = false;
+              const bucket = storage.externalItems?.[source.id];
+              if (bucket) {
+                if (removeAll) {
+                  for (const rawIt of bucket.items || []) {
+                    const extId =
+                      typeof rawIt.external?.externalId === 'string'
+                        ? rawIt.external.externalId
+                        : typeof rawIt.externalId === 'string'
+                          ? rawIt.externalId
+                          : rawIt.id;
+                    const full = rawIt.id && isExternalItemId(rawIt.id) ? rawIt.id : makeExternalItemId(source.id, extId);
+                    if (full && !removed.includes(full)) removed.push(full);
+                  }
+                  delete storage.externalItems[source.id];
+                  changed = true;
+                } else {
+                  const kept = [];
+                  for (const rawIt of bucket.items || []) {
+                    const extId =
+                      typeof rawIt.external?.externalId === 'string'
+                        ? rawIt.external.externalId
+                        : typeof rawIt.externalId === 'string'
+                          ? rawIt.externalId
+                          : rawIt.id;
+                    const full = rawIt.id && isExternalItemId(rawIt.id) ? rawIt.id : makeExternalItemId(source.id, extId);
+                    if (targetIds.has(full)) {
+                      if (!removed.includes(full)) removed.push(full);
+                      changed = true;
+                    } else {
+                      kept.push(rawIt);
+                    }
+                  }
+                  if (changed) {
+                    if (kept.length > 0) {
+                      storage.externalItems[source.id] = { ...bucket, updatedAt: nowIso, items: kept };
+                    } else {
+                      delete storage.externalItems[source.id];
+                    }
+                  }
+                }
+              }
+              if (changed) {
+                await writeStorage(storage);
+              }
+            }).then(
+              () => safeRespond(envelope, { ok: true, sourceId: source.id, removed }),
+              err =>
+                safeRespond(envelope, {
+                  ok: false,
+                  code: 'storage-error',
+                  error: err instanceof Error ? err.message : '移除外部监控项失败。',
+                }),
+            );
+            return;
+          }
+
+          safeRespond(envelope, { ok: false, code: 'invalid-request', error: `不支持的操作类型：${action}` });
+        };
+
+        reportChannel.subscribe(handleReportEnvelope);
+
+        try {
+          channel(MONITOR_READY_CHANNEL).publish({
+            version: 1,
+            ready: true,
+            pluginId: manifest.id,
+            pluginVersion: manifest.version,
+          });
+        } catch {
+          /* Ignore ready broadcast errors. */
+        }
+
         // Mount-time migration, check & schedule
         scheduleTimer();
         void enqueue(() => readStorage({ migrateLegacy: true }));
@@ -2005,6 +3133,11 @@ export function createMonitorBackend(dependencies = {}) {
           if (cleaned) return;
           cleaned = true;
           active = false;
+          reportChannel.unsubscribe(handleReportEnvelope);
+          for (const srcId of [...pushedSources.keys()]) {
+            clearPushedSource(srcId);
+          }
+          sourceLastAutoSyncMs.clear();
           if (timer) {
             clearInterval(timer);
             timer = null;
