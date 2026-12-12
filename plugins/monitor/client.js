@@ -65,7 +65,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.6.0',
+  version: '1.6.1',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -1763,14 +1763,6 @@ const STAGE_CSS = `
   overflow: hidden;
   will-change: transform, opacity;
 }
-.sm-stage-ghost {
-  position: fixed;
-  margin: 0;
-  pointer-events: none !important;
-  z-index: 3;
-  will-change: transform, opacity;
-}
-
 .sm-stage-head {
   flex: none;
   display: flex;
@@ -3192,7 +3184,6 @@ const STAGE_CSS = `
   .sm-grabber,
   .sm-console-launcher,
   .sm-stage-card,
-  .sm-stage-ghost,
   .sm-console-backdrop,
   .sm-console-dialog,
   .sm-progress-fill,
@@ -3244,7 +3235,6 @@ export function createMonitorFrontend() {
   let renewingId = null;
   let syncingId = null;
   let refreshing = false;
-  let lastClickRect = null;
   let closeAnim = null;
   let closeTimer = null;
   let consoleCloseAnim = null;
@@ -3252,7 +3242,6 @@ export function createMonitorFrontend() {
   let consoleCloseTimer = null;
   let renderedStripSignature = null;
   let stripEntrancePlayed = false;
-  const activeGhosts = new Set();
   let abortController = null;
   let cleanups = [];
 
@@ -3341,23 +3330,6 @@ export function createMonitorFrontend() {
     }
     currentCtx?.toast?.(`复制${label}失败，请手动选中复制`, 'warn');
     return false;
-  }
-
-  function clearAllGhosts() {
-    for (const ghost of [...activeGhosts]) {
-      if (ghost.timer) clearTimeout(ghost.timer);
-      if (ghost.anim) {
-        ghost.anim.onfinish = null;
-        ghost.anim.oncancel = null;
-        try {
-          ghost.anim.cancel?.();
-        } catch {
-          /* ignore */
-        }
-      }
-      ghost.el?.remove?.();
-      activeGhosts.delete(ghost);
-    }
   }
 
   function cancelClosing() {
@@ -3770,45 +3742,6 @@ export function createMonitorFrontend() {
     return null;
   }
 
-  function animateStageEntrance(sourceRect) {
-    if (!stageCardEl || prefersReducedMotion(rootEl?.ownerDocument)) return;
-    if (typeof stageCardEl.animate !== 'function') return;
-    const targetRect = stageCardEl.getBoundingClientRect();
-    if (!targetRect.width || !targetRect.height) return;
-
-    const isRight = getDisplay().dockSide === 'right';
-    const dockSign = isRight ? 1 : -1;
-    let dx = dockSign * 96;
-    let dy = 0;
-    let sx = 0.72;
-    let sy = 0.72;
-    const tilt = isRight ? -20 : 20;
-
-    if (sourceRect && sourceRect.width > 0 && sourceRect.height > 0) {
-      dx = sourceRect.left + sourceRect.width / 2 - (targetRect.left + targetRect.width / 2);
-      dy = sourceRect.top + sourceRect.height / 2 - (targetRect.top + targetRect.height / 2);
-      sx = clamp(sourceRect.width / targetRect.width, 0.24, 0.95);
-      sy = clamp(sourceRect.height / targetRect.height, 0.14, 0.95);
-    }
-
-    stageCardEl.animate(
-      [
-        {
-          opacity: 0.2,
-          transform: `perspective(1000px) translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy}) rotateY(${tilt}deg)`,
-        },
-        {
-          opacity: 1,
-          transform: 'perspective(1000px) translate3d(0, 0, 0) scale(1, 1) rotateY(0deg)',
-        },
-      ],
-      {
-        duration: 440,
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-      },
-    );
-  }
-
   function animateStageContentShift() {
     if (!stageCardEl || prefersReducedMotion(rootEl?.ownerDocument)) return;
     if (typeof stageCardEl.animate !== 'function') return;
@@ -3824,75 +3757,6 @@ export function createMonitorFrontend() {
     );
   }
 
-  function spawnStageExitGhost(fromSlotId) {
-    if (!stageCardEl || !rootEl || !fromSlotId || prefersReducedMotion(rootEl?.ownerDocument)) return;
-    if (typeof stageCardEl.animate !== 'function' || typeof stageCardEl.cloneNode !== 'function') return;
-    const cardRect = stageCardEl.getBoundingClientRect();
-    if (!cardRect.width || !cardRect.height) return;
-
-    const ghostEl = stageCardEl.cloneNode(true);
-    ghostEl.className = 'sm-stage-card sm-stage-ghost';
-    ghostEl.style.left = `${cardRect.left}px`;
-    ghostEl.style.top = `${cardRect.top}px`;
-    ghostEl.style.width = `${cardRect.width}px`;
-    ghostEl.style.height = `${cardRect.height}px`;
-    ghostEl.style.transformOrigin = 'center center';
-    rootEl.append(ghostEl);
-    const srcBody = stageCardEl.querySelector?.('.sm-stage-body');
-    const ghostBody = ghostEl.querySelector?.('.sm-stage-body');
-    if (srcBody && ghostBody) ghostBody.scrollTop = srcBody.scrollTop;
-
-    const isRight = getDisplay().dockSide === 'right';
-    const dockSign = isRight ? 1 : -1;
-    const targetRect = getSlotRect(fromSlotId) || lastClickRect;
-    let dx = dockSign * 96;
-    let dy = 8;
-    let sx = 0.28;
-    let sy = 0.18;
-    const tilt = isRight ? -18 : 18;
-
-    if (targetRect && targetRect.width > 0 && targetRect.height > 0) {
-      dx = targetRect.left + targetRect.width / 2 - (cardRect.left + cardRect.width / 2);
-      dy = targetRect.top + targetRect.height / 2 - (cardRect.top + cardRect.height / 2);
-      sx = clamp(targetRect.width / cardRect.width, 0.22, 0.85);
-      sy = clamp(targetRect.height / cardRect.height, 0.12, 0.85);
-    }
-
-    const record = { el: ghostEl, anim: null, timer: null };
-    activeGhosts.add(record);
-    const cleanupGhost = () => {
-      if (!activeGhosts.has(record)) return;
-      activeGhosts.delete(record);
-      if (record.timer) clearTimeout(record.timer);
-      if (record.anim) {
-        record.anim.onfinish = null;
-        record.anim.oncancel = null;
-        try {
-          record.anim.cancel?.();
-        } catch {
-          /* ignore */
-        }
-      }
-      ghostEl.remove();
-    };
-
-    const anim = ghostEl.animate(
-      [
-        { opacity: 1, transform: 'perspective(1000px) translate3d(0, 0, 0) scale(1, 1) rotateY(0deg)' },
-        { opacity: 0, transform: `perspective(1000px) translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy}) rotateY(${tilt}deg)` },
-      ],
-      {
-        duration: 340,
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-        fill: 'forwards',
-      },
-    );
-    record.anim = anim;
-    anim.onfinish = cleanupGhost;
-    anim.oncancel = cleanupGhost;
-    record.timer = setTimeout(cleanupGhost, 380);
-  }
-
   function closeStage({ immediate = false } = {}) {
     if (stagedSlotId === null) return;
     if (immediate || !stageCardEl || prefersReducedMotion(rootEl?.ownerDocument) || typeof stageCardEl.animate !== 'function') {
@@ -3902,7 +3766,6 @@ export function createMonitorFrontend() {
       peekVisible = false;
       stagedSlotId = null;
       stagedItemId = null;
-      lastClickRect = null;
       render();
       return;
     }
@@ -3915,7 +3778,6 @@ export function createMonitorFrontend() {
       peekVisible = false;
       stagedSlotId = null;
       stagedItemId = null;
-      lastClickRect = null;
       render();
     };
 
@@ -3923,7 +3785,7 @@ export function createMonitorFrontend() {
     const isRight = getDisplay().dockSide === 'right';
     const dockSign = isRight ? 1 : -1;
     const cardRect = stageCardEl.getBoundingClientRect();
-    const targetRect = getSlotRect(stagedSlotId) || lastClickRect;
+    const targetRect = getSlotRect(stagedSlotId);
 
     let dx = dockSign * 72;
     let dy = 6;
@@ -4096,24 +3958,6 @@ export function createMonitorFrontend() {
     dialogAnim.onfinish = finishConsoleClose;
     dialogAnim.oncancel = finishConsoleClose;
     consoleCloseTimer = setTimeout(finishConsoleClose, 210);
-  }
-
-  function selectSlot(slot, thumbEl) {
-    const wasClosing = Boolean(closeAnim || closeTimer);
-    cancelClosing();
-    if (!wasClosing && stagedSlotId === slot.id) {
-      closeStage();
-      return;
-    }
-    if (!wasClosing && stagedSlotId !== null && stagedSlotId !== slot.id) {
-      spawnStageExitGhost(stagedSlotId);
-    }
-    const sourceRect = thumbEl?.getBoundingClientRect?.() ?? getSlotRect(slot.id);
-    lastClickRect = sourceRect;
-    stagedSlotId = slot.id;
-    stagedItemId = slot.lead.id;
-    render();
-    animateStageEntrance(sourceRect);
   }
 
   function applySummaryResponse(data) {
@@ -4990,7 +4834,16 @@ export function createMonitorFrontend() {
       bar.append(fill);
 
       btn.append(top, mid, bar);
-      btn.addEventListener('click', () => selectSlot(slot, btn));
+      btn.setAttribute('aria-haspopup', 'dialog');
+      btn.addEventListener('click', () => {
+        if (slot.kind === 'stack') {
+          consoleFilterStatus = 'all';
+          consoleSearch = '';
+          openConsole({ view: 'list' });
+        } else {
+          openConsole({ view: 'detail', item: lead });
+        }
+      });
       slotEl.append(btn);
       stripEl.append(slotEl);
 
@@ -7759,7 +7612,6 @@ export function createMonitorFrontend() {
       active = false;
       cancelClosing();
       cancelConsoleClosing();
-      clearAllGhosts();
       clearPeekTimer();
       clearConfirmDelete();
       abortController?.abort();

@@ -269,7 +269,7 @@ export const settingsSchema = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.6.0',
+  version: '1.6.1',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
