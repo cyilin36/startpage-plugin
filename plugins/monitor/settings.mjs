@@ -43,13 +43,27 @@ export const settingsSchema = {
         {
           key: 'display.cardTheme',
           type: 'select',
-          label: '界面材质风格',
-          description: '作用于监控台入口、监控台弹窗与台前调度卡片。',
-          default: 'glass-dark',
+          label: '台前调度风格',
+          description: '用于侧边入口、缩略卡片和展开的主卡。',
+          default: 'auto',
           options: [
-            { value: 'glass-dark', label: '深色毛玻璃（推荐，适配壁纸首页）' },
+            { value: 'glass-dark', label: '深色毛玻璃' },
             { value: 'glass-light', label: '浅色毛玻璃' },
-            { value: 'auto', label: '跟随系统明暗主题' },
+            { value: 'auto', label: '跟随 Startpage' },
+            { value: 'system', label: '跟随系统' },
+          ],
+        },
+        {
+          key: 'display.consoleTheme',
+          type: 'select',
+          label: '监控台弹窗风格',
+          description: '用于监控总览、项目详情及新建和编辑表单。',
+          default: 'auto',
+          options: [
+            { value: 'glass-dark', label: '深色' },
+            { value: 'glass-light', label: '浅色' },
+            { value: 'auto', label: '跟随 Startpage' },
+            { value: 'system', label: '跟随系统' },
           ],
         },
         {
@@ -255,7 +269,7 @@ export const settingsSchema = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.5.1',
+  version: '1.6.0',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -285,14 +299,15 @@ export function readMonitorConfig(rawConfig) {
   const root = isObject(rawConfig) ? rawConfig : {};
   const rawDisplay = isObject(root.display) ? root.display : {};
   const dockSide = rawDisplay.dockSide === 'right' ? 'right' : 'left';
-  const cardTheme = ['glass-dark', 'glass-light', 'auto'].includes(rawDisplay.cardTheme)
+  const cardTheme = ['glass-dark', 'glass-light', 'auto', 'system'].includes(rawDisplay.cardTheme)
     ? rawDisplay.cardTheme
-    : 'glass-dark';
+    : 'auto';
 
   const display = {
     enabled: rawDisplay.enabled !== false,
     dockSide,
     cardTheme,
+    consoleTheme: rawDisplay.consoleTheme ?? 'auto',
     autoHide: rawDisplay.autoHide === true,
     defaultExpanded: rawDisplay.defaultExpanded === true,
     maxSlots: clampInt(rawDisplay.maxSlots, 2, 8, 5),

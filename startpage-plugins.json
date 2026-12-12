@@ -24,7 +24,7 @@
       "id": "ext-monitor",
       "dir": "plugins/monitor",
       "name": "到期监控",
-      "version": "1.5.1",
+      "version": "1.6.0",
       "description": "监控 VPS、机场/节点订阅（自动同步到期时间与流量余量）、AI 订阅（DeepSeek / OpenCode Go 等平台余额与配额）、域名及外部插件上报服务状态，通过独立监控台弹窗配置监控项，并以 macOS 台前调度风格在首页展示、联动通知插件告警；支持其他插件通过跨插件适配协议注入自定义监控种类或 AI 平台预设。",
       "tags": ["监控", "到期提醒", "机场订阅", "流量监控", "AI 订阅", "DeepSeek", "OpenCode Go", "台前调度", "跨插件扩展"],
       "prerequisites": [{ "id": "ext-notify", "name": "通知" }]

@@ -65,7 +65,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.5.1',
+  version: '1.6.0',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -101,13 +101,27 @@ export const manifest = {
           {
             key: 'display.cardTheme',
             type: 'select',
-            label: '界面材质风格',
-            description: '作用于监控台入口、监控台弹窗与台前调度卡片。',
-            default: 'glass-dark',
+            label: '台前调度风格',
+            description: '用于侧边入口、缩略卡片和展开的主卡。',
+            default: 'auto',
             options: [
-              { value: 'glass-dark', label: '深色毛玻璃（推荐，适配壁纸首页）' },
+              { value: 'glass-dark', label: '深色毛玻璃' },
               { value: 'glass-light', label: '浅色毛玻璃' },
-              { value: 'auto', label: '跟随系统明暗主题' },
+              { value: 'auto', label: '跟随 Startpage' },
+              { value: 'system', label: '跟随系统' },
+            ],
+          },
+          {
+            key: 'display.consoleTheme',
+            type: 'select',
+            label: '监控台弹窗风格',
+            description: '用于监控总览、项目详情及新建和编辑表单。',
+            default: 'auto',
+            options: [
+              { value: 'glass-dark', label: '深色' },
+              { value: 'glass-light', label: '浅色' },
+              { value: 'auto', label: '跟随 Startpage' },
+              { value: 'system', label: '跟随系统' },
             ],
           },
           {
@@ -822,9 +836,10 @@ function readMonitorConfig(rawConfig) {
     display: {
       enabled: rawDisplay.enabled !== false,
       dockSide: rawDisplay.dockSide === 'right' ? 'right' : 'left',
-      cardTheme: ['glass-dark', 'glass-light', 'auto'].includes(rawDisplay.cardTheme)
+      cardTheme: ['glass-dark', 'glass-light', 'auto', 'system'].includes(rawDisplay.cardTheme)
         ? rawDisplay.cardTheme
-        : 'glass-dark',
+        : 'auto',
+      consoleTheme: rawDisplay.consoleTheme ?? 'auto',
       autoHide: rawDisplay.autoHide === true,
       defaultExpanded: rawDisplay.defaultExpanded === true,
       maxSlots: clampInt(rawDisplay.maxSlots, 2, 8, 5),
@@ -859,7 +874,8 @@ function readMonitorConfig(rawConfig) {
   };
 }
 
-function resolveSurfaceTheme(cardTheme, hostTheme) {
+function resolveSurfaceTheme(cardTheme, hostTheme, systemDark) {
+  if (cardTheme === 'system') return systemDark ? 'glass-dark' : 'glass-light';
   if (cardTheme === 'glass-light') return 'glass-light';
   if (cardTheme === 'auto') return hostTheme === 'dark' ? 'glass-dark' : 'glass-light';
   return 'glass-dark';
@@ -1193,7 +1209,8 @@ const STAGE_CSS = `
 :host {
   display: block;
 }
-.sm-root {
+.sm-root,
+.sm-console-backdrop {
   --sm-surface: rgba(25, 23, 29, 0.54);
   --sm-surface-hover: rgba(31, 29, 37, 0.72);
   --sm-surface-strong: rgba(20, 21, 28, 0.92);
@@ -1218,6 +1235,8 @@ const STAGE_CSS = `
   --sm-spring: cubic-bezier(0.22, 1, 0.36, 1);
 
   color-scheme: dark;
+}
+.sm-root {
   position: fixed;
   inset: 0;
   pointer-events: none;
@@ -1225,7 +1244,8 @@ const STAGE_CSS = `
   color: var(--sm-fg);
   z-index: 1;
 }
-.sm-root[data-surface="glass-light"] {
+.sm-root[data-surface="glass-light"],
+.sm-console-backdrop[data-surface="glass-light"] {
   --sm-surface: rgba(255, 255, 255, 0.72);
   --sm-surface-hover: rgba(255, 255, 255, 0.86);
   --sm-surface-strong: rgba(255, 255, 255, 0.94);
@@ -2145,9 +2165,14 @@ const STAGE_CSS = `
   border-radius: 12px;
   border: 1px solid var(--sm-border);
   background: var(--sm-input-bg);
-  align-self: flex-start;
+  align-self: stretch;
 }
 .sm-kind-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
   appearance: none;
   border: none;
   background: transparent;
@@ -2164,7 +2189,7 @@ const STAGE_CSS = `
   color: var(--sm-fg);
 }
 .sm-kind-btn.is-active {
-  background: var(--sm-accent);
+  background: var(--sm-primary);
   color: var(--sm-accent-fg);
 }
 
@@ -2206,83 +2231,40 @@ const STAGE_CSS = `
 }
 
 /* Unified Overview List inside Console Modal */
+.sm-overview-list .sm-empty-body { margin-top: 20px; }
 .sm-overview-list {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
+  padding: 0 22px 20px;
+  min-width: 0;
 }
 .sm-list-section-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
+  padding: 16px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--sm-muted);
-  padding: 6px 2px 2px;
-}
-.sm-list-section-head::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--sm-border);
-}
-.sm-list-section-head.is-disabled {
-  margin-top: 4px;
-  opacity: 0.85;
-}
-.sm-list-section-head.is-disabled::after {
-  background: transparent;
-  border-top: 1px dashed color-mix(in srgb, var(--sm-muted) 38%, transparent);
 }
 .sm-overview-row {
-  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  border-radius: 13px;
-  overflow: hidden;
-  transition: border-color 0.18s ease, background 0.18s ease, transform 0.2s var(--sm-spring);
+  gap: 16px;
+  border-bottom: 1px solid var(--sm-border);
+  transition: background 0.18s ease;
 }
-.sm-overview-row[data-enabled="true"] {
-  border: 1px solid var(--sm-border);
-  background: var(--sm-pill-bg);
+.sm-overview-row:hover { background: var(--sm-pill-bg); }
+.sm-overview-row[data-status="normal"] { --tone: var(--sm-ok); }
+.sm-overview-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  color: var(--sm-accent);
+  background: color-mix(in srgb, currentColor 11%, transparent);
 }
-.sm-overview-row[data-enabled="true"]::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 7px;
-  bottom: 7px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--tone, var(--sm-accent));
-}
-.sm-overview-row[data-enabled="true"]:hover {
-  border-color: color-mix(in srgb, var(--tone, var(--sm-accent)) 65%, var(--sm-border));
-  background: var(--sm-pill-bg-hover);
-  transform: translateY(-1px);
-}
-.sm-overview-row[data-enabled="false"] {
-  border: 1px dashed color-mix(in srgb, var(--sm-muted) 42%, transparent);
-  background: repeating-linear-gradient(
-    -45deg,
-    transparent,
-    transparent 7px,
-    color-mix(in srgb, var(--sm-muted) 4.5%, transparent) 7px,
-    color-mix(in srgb, var(--sm-muted) 4.5%, transparent) 14px
-  );
-}
-.sm-overview-row[data-enabled="false"]:hover {
-  border-color: color-mix(in srgb, var(--sm-muted) 65%, transparent);
-  background: repeating-linear-gradient(
-    -45deg,
-    transparent,
-    transparent 7px,
-    color-mix(in srgb, var(--sm-muted) 7%, transparent) 7px,
-    color-mix(in srgb, var(--sm-muted) 7%, transparent) 14px
-  );
-}
+.sm-overview-icon[data-kind="subscription"] { color: var(--sm-ok); }
+.sm-overview-icon[data-kind="ai"] { color: var(--sm-ai); }
+.sm-overview-icon[data-kind="external"],
+.sm-overview-row[data-enabled="false"] .sm-overview-icon { color: var(--sm-muted); }
 .sm-overview-hit {
   appearance: none;
   flex: 1;
@@ -2291,7 +2273,7 @@ const STAGE_CSS = `
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 4px 10px 14px;
+  padding: 14px 0;
   border: none;
   background: transparent;
   color: inherit;
@@ -2310,11 +2292,6 @@ const STAGE_CSS = `
   gap: 10px;
   min-width: 0;
   flex: 1;
-}
-.sm-overview-row[data-enabled="false"] .sm-dot {
-  background: transparent;
-  border: 1.5px solid color-mix(in srgb, var(--sm-muted) 70%, transparent);
-  box-shadow: none;
 }
 .sm-overview-main {
   min-width: 0;
@@ -2343,36 +2320,25 @@ const STAGE_CSS = `
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, var(--sm-muted) 65%, transparent);
 }
-.sm-overview-tag {
-  flex: none;
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--sm-input-bg);
-  color: var(--sm-muted);
-  border: 1px solid var(--sm-border);
-}
-.sm-overview-row[data-enabled="false"] .sm-overview-tag {
-  opacity: 0.68;
-}
-.sm-overview-sub {
-  font-size: 11.5px;
+.sm-overview-tag,
+.sm-overview-sub,
+.sm-overview-right {
+  font-size: 12px;
   color: var(--sm-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sm-overview-row[data-enabled="false"] .sm-overview-sub {
-  opacity: 0.68;
+.sm-overview-tag {
+  max-width: 46%;
+  font-size: 11px;
 }
 .sm-overview-right {
-  font-size: 12.5px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--tone, var(--sm-fg));
   flex: none;
-  white-space: nowrap;
+  max-width: 38%;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tone);
 }
 .sm-disabled-badge {
   flex: none;
@@ -2388,8 +2354,7 @@ const STAGE_CSS = `
 .sm-overview-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding-right: 10px;
+  gap: 12px;
   flex: none;
 }
 .sm-row-switch {
@@ -2406,8 +2371,8 @@ const STAGE_CSS = `
   transition: background 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
 }
 .sm-row-switch.is-on {
-  border-color: color-mix(in srgb, var(--sm-ok) 75%, transparent);
-  background: var(--sm-ok);
+  border-color: var(--sm-accent);
+  background: var(--sm-accent);
 }
 .sm-row-switch:disabled {
   opacity: 0.55;
@@ -2566,21 +2531,55 @@ const STAGE_CSS = `
 
 .sm-console-dialog {
   box-sizing: border-box;
-  width: min(660px, 100%);
-  max-height: min(86vh, 740px);
-  max-height: min(86dvh, 740px);
+  --sm-panel: #1a1e27;
+  --sm-side: #141821;
+  --sm-fg: #f2f5fc;
+  --sm-muted: #a5afc2;
+  --sm-border: #ffffff18;
+  --sm-input-bg: #ffffff08;
+  --sm-accent: #91b6ff;
+  --sm-primary: #3569dc;
+  --sm-ai: #c0a6ff;
+  --sm-pill-bg: #ffffff0c;
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  width: min(920px, 100%);
+  height: min(760px, 90dvh, 100%);
   display: flex;
   flex-direction: column;
-  border-radius: 22px;
+  border-radius: 18px;
   border: 1px solid var(--sm-border);
-  background: var(--sm-surface-strong);
-  backdrop-filter: blur(36px) saturate(180%);
-  -webkit-backdrop-filter: blur(36px) saturate(180%);
-  box-shadow: inset 0 1px 0 var(--sm-highlight), var(--sm-shadow);
+  background: var(--sm-panel);
+  box-shadow: var(--sm-shadow);
   overflow: hidden;
   color: var(--sm-fg);
 }
-
+.sm-console-backdrop[data-surface="glass-light"] .sm-console-dialog {
+  --sm-panel: #fff;
+  --sm-side: #f6f8fc;
+  --sm-fg: #192339;
+  --sm-muted: #596780;
+  --sm-border: #182b4d1c;
+  --sm-input-bg: #fff;
+  --sm-pill-bg: #243e700a;
+  --sm-accent: #255bcc;
+  --sm-ok: #087e66;
+  --sm-ai: #754cc4;
+  --sm-warning: #a55a02;
+}
+.sm-console-dialog .sm-btn { border-radius: 8px; }
+.sm-console-dialog .sm-btn-primary { background: var(--sm-primary); }
+.sm-console-dialog :focus-visible { outline: 2px solid var(--sm-accent); outline-offset: -2px; }
+.sm-console-glyph {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .sm-console-head {
   display: flex;
   align-items: center;
@@ -2590,58 +2589,62 @@ const STAGE_CSS = `
   border-bottom: 1px solid var(--sm-border);
   flex-wrap: wrap;
 }
-.sm-console-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.sm-console-title {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.2;
-}
+.sm-console-title,
 .sm-console-actions {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
 }
-
+.sm-console-title { margin: 0; font-size: 18px; gap: 10px; }
+.sm-console-title svg { width: 25px; height: 25px; color: var(--sm-accent); }
+.sm-console-actions .sm-icon-btn {
+  display: grid;
+  place-items: center;
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: 8px;
+}
+.sm-console-actions .sm-icon-btn:has(svg):not(:hover) { background: transparent; }
 .sm-console-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
-  padding: 16px 20px;
+  padding: 22px 30px 0;
+  scroll-padding-bottom: 80px;
+}
+.sm-console-body[data-view="list"] {
+  display: grid;
+  container-type: size;
+  grid-template-columns: 210px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  padding: 0;
+  scroll-padding: 76px 0 0;
+}
+.sm-console-sidebar {
+  grid-row: 1 / 3;
+  position: sticky;
+  top: 0;
+  height: 100%;
+  max-height: 100cqh;
+  box-sizing: border-box;
+  padding: 20px 14px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  overflow: auto;
+  background: var(--sm-side);
+  border-right: 1px solid var(--sm-border);
 }
-
-.sm-console-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 10px;
-  flex-wrap: wrap;
+.sm-console-sidebar h3 {
+  margin: 0 10px 10px;
+  font-size: 12px;
+  color: var(--sm-muted);
 }
 .sm-notify-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  flex-wrap: wrap;
-  padding: 8px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--sm-border);
-  background: var(--sm-pill-bg);
-}
-.sm-notify-bar[data-state="warn"] {
-  border-color: color-mix(in srgb, var(--sm-warning) 40%, transparent);
+  margin-top: auto;
+  border-top: 1px solid var(--sm-border);
+  padding: 16px 4px 0;
 }
 .sm-notify-status {
   display: inline-flex;
@@ -2671,62 +2674,73 @@ const STAGE_CSS = `
   background: var(--sm-muted);
 }
 .sm-notify-controls {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-left: auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
 }
-.sm-notify-select-label {
-  font-size: 11.5px;
-  color: var(--sm-muted);
-  font-weight: 600;
-  white-space: nowrap;
+.sm-notify-controls .sm-btn { padding: 6px 2px; font-size: 11.5px; }
+.sm-notify-select-label,
+.sm-notify-controls .sm-select,
+.sm-notify-controls .sm-btn:only-child {
+  grid-column: 1 / -1;
+  min-width: 0;
+  font-size: 12px;
 }
-.sm-notify-select {
-  padding: 4px 8px;
-  font-size: 11.5px;
-  border-radius: 8px;
-  max-width: 210px;
-}
+.sm-notify-select-label { color: var(--sm-muted); }
 .sm-filter-pills {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
+  display: grid;
+  gap: 4px;
+  margin-bottom: 20px;
 }
 .sm-filter-pill {
   appearance: none;
-  border: 1px solid var(--sm-border);
-  background: transparent;
-  color: var(--sm-muted);
-  border-radius: 999px;
-  padding: 3px 9px;
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.18s ease;
-}
-.sm-filter-pill:hover {
-  color: var(--sm-fg);
-  border-color: var(--sm-border-hover);
-}
-.sm-filter-pill.is-zero:not(.is-active) {
-  opacity: 0.56;
-}
-.sm-filter-pill.is-active {
-  background: color-mix(in srgb, var(--sm-accent) 18%, transparent);
-  border-color: var(--sm-accent);
-  color: var(--sm-fg);
-}
-
-.sm-filter-inputs {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: 1 1 180px;
-  min-width: 160px;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--sm-fg);
+  cursor: pointer;
+}
+.sm-filter-pill::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--filter-color, var(--sm-accent));
+}
+.sm-filter-pill[data-filter="expired"] { --filter-color: var(--sm-danger); }
+.sm-filter-pill[data-filter="urgent"] { --filter-color: var(--sm-warning); }
+.sm-filter-pill[data-filter="normal"] { --filter-color: var(--sm-ok); }
+.sm-filter-pill[data-filter="disabled"] { --filter-color: var(--sm-muted); }
+.sm-filter-pill strong { margin-left: auto; font-variant-numeric: tabular-nums; }
+.sm-filter-pill:hover { background: var(--sm-pill-bg-hover); }
+.sm-filter-pill[aria-pressed="true"] {
+  color: var(--sm-accent);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--sm-accent) 11%, transparent);
+}
+.sm-filter-inputs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--sm-panel);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--sm-border);
+}
+.sm-filter-inputs svg {
+  position: absolute;
+  left: 34px;
+  color: var(--sm-muted);
+  pointer-events: none;
 }
 .sm-input,
 .sm-select,
@@ -2743,6 +2757,11 @@ const STAGE_CSS = `
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
   box-sizing: border-box;
 }
+.sm-console-dialog .sm-select {
+  appearance: auto;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
 .sm-input:focus,
 .sm-select:focus,
 .sm-textarea:focus {
@@ -2751,10 +2770,10 @@ const STAGE_CSS = `
 }
 .sm-search-input {
   flex: 1;
-  min-width: 150px;
-  padding: 5px 10px;
-  font-size: 12px;
-  border-radius: 9px;
+  min-width: 0;
+  height: 38px;
+  padding-left: 38px;
+  background: var(--sm-side);
 }
 .sm-textarea {
   resize: vertical;
@@ -2844,8 +2863,6 @@ const STAGE_CSS = `
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding-top: 10px;
-  border-top: 1px solid var(--sm-border);
 }
 
 /* Editor View inside Console Modal */
@@ -2862,21 +2879,23 @@ const STAGE_CSS = `
 }
 .sm-editor-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 18px;
   font-weight: 700;
 }
 
 .sm-console-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
+  margin-top: 20px;
 }
 .sm-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 16px;
 }
 .sm-form-field {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -3022,9 +3041,48 @@ const STAGE_CSS = `
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding-top: 4px;
 }
 
+.sm-form-section {
+  grid-column: 1 / -1;
+  font-size: 14px;
+  margin: 6px 0 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--sm-border);
+}
+.sm-console-form .sm-form-hint { font-size: 12px; }
+.sm-console-form :is(.sm-input, .sm-select, .sm-textarea) {
+  min-width: 0;
+  min-height: 38px;
+  border-radius: 8px;
+}
+.sm-console-form .sm-sub-url-row .sm-input { flex-basis: 200px; }
+.sm-detail-wrap[data-status="normal"] { --tone: var(--sm-ok); }
+.sm-detail-wrap .sm-hero {
+  padding: 22px;
+  background: color-mix(in srgb, var(--tone, var(--sm-accent)) 7%, var(--sm-panel));
+}
+.sm-detail-wrap .sm-meta-grid {
+  gap: 1px;
+  border: 1px solid var(--sm-border);
+  background: var(--sm-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.sm-detail-wrap .sm-meta-cell {
+  padding: 14px 18px;
+  border-radius: 0;
+  background: var(--sm-panel);
+}
+.sm-detail-actions,
+.sm-editor-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: 14px 0;
+  background: var(--sm-panel);
+  border-top: 1px solid var(--sm-border);
+}
 .sm-console-foot {
   display: flex;
   align-items: center;
@@ -3076,48 +3134,41 @@ const STAGE_CSS = `
   .sm-stage-foot {
     padding: 11px 16px 14px;
   }
-  .sm-console-backdrop {
-    padding: 12px;
+  .sm-console-backdrop { padding: 6px; }
+  .sm-console-dialog { height: 100%; border-radius: 14px; }
+  .sm-console-head { padding: 10px; gap: 4px; }
+  .sm-console-title { font-size: 16px; }
+  .sm-console-title svg, .sm-console-foot span + span,
+  .sm-console-sidebar h3, .sm-filter-pill::before,
+  .sm-overview-tag, .sm-kind-btn svg { display: none; }
+  .sm-console-actions { gap: 2px; }
+  .sm-console-actions .sm-icon-btn { padding: 0 6px; }
+  .sm-console-body { padding: 14px 12px 0; }
+  .sm-console-foot { padding: 8px 12px; }
+  .sm-console-body[data-view="list"] { display: block; container-type: normal; }
+  .sm-console-sidebar {
+    position: static;
+    height: auto;
+    padding: 10px;
+    border: none;
   }
-  .sm-console-dialog {
-    max-height: 90vh;
-    border-radius: 16px;
-  }
-  .sm-console-head,
-  .sm-console-body,
-  .sm-console-foot {
-    padding-left: 14px;
-    padding-right: 14px;
-  }
-  .sm-form-grid {
-    grid-template-columns: 1fr;
-  }
-  .sm-notify-bar {
-    align-items: stretch;
-  }
-  .sm-notify-controls {
-    margin-left: 0;
-  }
-  .sm-notify-select {
-    max-width: none;
-    flex: 1;
-  }
-  .sm-console-toolbar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .sm-filter-inputs {
-    flex: none;
-    width: 100%;
-  }
-  .sm-overview-hit {
-    padding: 9px 4px 9px 12px;
-    gap: 8px;
-  }
-  .sm-overview-actions {
-    padding-right: 8px;
-    gap: 5px;
-  }
+  .sm-filter-pills { grid-template-columns: repeat(5, 1fr); margin: 0; }
+  .sm-filter-pill { flex-direction: column-reverse; gap: 2px; font-size: 11px; padding: 6px 0; }
+  .sm-filter-pill strong { margin: 0; font-size: 17px; }
+  .sm-notify-bar { padding: 8px 0 0; border: 0; }
+  .sm-notify-controls { display: flex; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+  .sm-notify-controls .sm-select { flex: 1 1 98px; padding: 6px; }
+  .sm-notify-controls .sm-btn { padding: 5px; }
+  .sm-filter-inputs { padding: 10px; gap: 6px; }
+  .sm-filter-inputs svg { left: 20px; }
+  .sm-overview-list { padding: 0 10px 12px; }
+  .sm-overview-hit { align-items: stretch; flex-direction: column; gap: 4px; padding: 10px 0; }
+  .sm-overview-right, .sm-disabled-badge { align-self: flex-start; margin-left: 46px; max-width: calc(100% - 46px); }
+  .sm-overview-actions, .sm-overview-row { gap: 8px; }
+  .sm-form-grid, .sm-detail-wrap .sm-meta-grid { grid-template-columns: minmax(0, 1fr); }
+  .sm-kind-btn { padding: 8px 2px; font-size: 12px; flex: auto; }
+  .sm-detail-wrap .sm-hero-row { flex-wrap: wrap; }
+  .sm-console-form .sm-date-row .sm-input { flex-basis: 132px; }
   .sm-detail-actions {
     align-items: stretch;
   }
@@ -3184,6 +3235,7 @@ export function createMonitorFrontend() {
 
   let backendSummary = null;
   let currentHostTheme = 'light';
+  let systemTheme;
   let stagedSlotId = null;
   let stagedItemId = null;
   let peekVisible = false;
@@ -3634,7 +3686,8 @@ export function createMonitorFrontend() {
     const launcherCollapsed = launcherAutoHide && collapsed;
 
     rootEl.dataset.dock = display.dockSide;
-    rootEl.dataset.surface = resolveSurfaceTheme(display.cardTheme, currentHostTheme);
+    rootEl.dataset.surface = resolveSurfaceTheme(display.cardTheme, currentHostTheme, systemTheme.matches);
+    consoleBackdropEl.dataset.surface = resolveSurfaceTheme(display.consoleTheme, currentHostTheme, systemTheme.matches);
     rootEl.dataset.narrow = narrow ? 'true' : 'false';
     rootEl.dataset.collapsed = stripCollapsed ? 'true' : 'false';
     rootEl.dataset.launcherCollapsed = launcherCollapsed ? 'true' : 'false';
@@ -5728,51 +5781,41 @@ export function createMonitorFrontend() {
     }
   }
 
+  function consoleGlyph(doc, name) {
+    const paths = {
+      search: 'M16 16l5 5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0',
+      refresh: 'M20 10a8 8 0 1 0-1 7 M20 4v6h-6',
+      settings: 'M3 7h3m5 0h10M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
+      close: 'M6 6l12 12M6 18L18 6',
+      manual: 'M4 5h16v16H4z M8 3v4m8-4v4M4 10h16M8 15h3',
+      subscription: 'M2 8q10-9 20 0M5 12q7-6 14 0M8 16q4-3 8 0M12 20h.1',
+      ai: 'M10 3Q11 12 19 13Q11 14 10 22Q9 14 1 13Q9 12 10 3ZM19 2v6m-3-3h6',
+      external: 'M12 2l10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5',
+    };
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = doc.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'sm-console-glyph');
+    const path = doc.createElementNS(ns, 'path');
+    path.setAttribute('d', paths[name]);
+    svg.append(path);
+    return svg;
+  }
+
   function renderConsoleHeader(evaluated) {
     if (!consoleHeadEl) return;
     const doc = consoleHeadEl.ownerDocument;
     consoleHeadEl.replaceChildren();
 
-    const titleWrap = doc.createElement('div');
-    titleWrap.className = 'sm-console-title-wrap';
     const title = doc.createElement('h2');
     title.className = 'sm-console-title';
-    title.textContent = '监控台';
-
-    const totalPill = doc.createElement('span');
-    totalPill.className = 'sm-pill';
-    totalPill.textContent = `共 ${evaluated.counts.total} 项`;
-    titleWrap.append(title, totalPill);
-
-    if (evaluated.counts.disabled > 0) {
-      const disabledPill = doc.createElement('span');
-      disabledPill.className = 'sm-pill is-disabled';
-      disabledPill.textContent = `停用 ${evaluated.counts.disabled}`;
-      titleWrap.append(disabledPill);
-    }
-
-    if (evaluated.counts.urgent > 0) {
-      const urgentPill = doc.createElement('span');
-      urgentPill.className = 'sm-pill sm-pill-tone';
-      urgentPill.dataset.status = evaluated.counts.expired > 0 || evaluated.counts.critical > 0 ? 'critical' : 'warning';
-      urgentPill.textContent = `${evaluated.counts.urgent} 项需关注`;
-      titleWrap.append(urgentPill);
-    }
+    title.append(createConsoleIcon(doc), '监控台');
 
     const actions = doc.createElement('div');
     actions.className = 'sm-console-actions';
 
     if (consoleView === 'list') {
-      const addBtn = doc.createElement('button');
-      addBtn.type = 'button';
-      addBtn.className = 'sm-btn sm-btn-sm sm-btn-primary';
-      addBtn.textContent = '+ 新建';
-      addBtn.disabled = consoleBusy;
-      addBtn.addEventListener('click', () => {
-        openConsole({ view: 'editor', item: null });
-      });
-      actions.append(addBtn);
-
       const hasSub = evaluated.counts.subscriptions > 0;
       const hasAi = evaluated.counts.ai > 0;
       const hasExt =
@@ -5838,7 +5881,9 @@ export function createMonitorFrontend() {
     const refreshBtn = doc.createElement('button');
     refreshBtn.type = 'button';
     refreshBtn.className = 'sm-icon-btn';
-    refreshBtn.textContent = refreshing ? '刷新中' : '刷新';
+    refreshBtn.title = refreshing ? '刷新中' : '刷新';
+    refreshBtn.setAttribute('aria-label', refreshBtn.title);
+    refreshBtn.append(consoleGlyph(doc, 'refresh'));
     refreshBtn.disabled = refreshing;
     refreshBtn.addEventListener('click', () => {
       void fetchSummary({ silent: false });
@@ -5847,7 +5892,9 @@ export function createMonitorFrontend() {
     const settingsBtn = doc.createElement('button');
     settingsBtn.type = 'button';
     settingsBtn.className = 'sm-icon-btn';
-    settingsBtn.textContent = '设置';
+    settingsBtn.title = '设置';
+    settingsBtn.setAttribute('aria-label', settingsBtn.title);
+    settingsBtn.append(consoleGlyph(doc, 'settings'));
     settingsBtn.addEventListener('click', () => {
       currentCtx?.openSettings?.('plugin-settings', { pluginId: manifest.id });
     });
@@ -5855,12 +5902,13 @@ export function createMonitorFrontend() {
     const closeBtn = doc.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'sm-icon-btn';
-    closeBtn.textContent = '×';
-    closeBtn.setAttribute('aria-label', '关闭监控台');
+    closeBtn.title = '关闭监控台';
+    closeBtn.setAttribute('aria-label', closeBtn.title);
+    closeBtn.append(consoleGlyph(doc, 'close'));
     closeBtn.addEventListener('click', () => closeConsole());
 
     actions.append(checkBtn, refreshBtn, settingsBtn, closeBtn);
-    consoleHeadEl.append(titleWrap, actions);
+    consoleHeadEl.append(title, actions);
   }
 
   function renderConsoleFooter() {
@@ -5954,8 +6002,8 @@ export function createMonitorFrontend() {
       const followOpt = doc.createElement('option');
       followOpt.value = '';
       followOpt.textContent = notifyState.extNotifyDefaultProfile
-        ? `跟随通知插件默认（${notifyState.extNotifyDefaultProfile}）`
-        : '跟随通知插件默认（未指定，建议选择）';
+        ? `跟随默认 · ${notifyState.extNotifyDefaultProfile}`
+        : '默认未指定';
       select.append(followOpt);
 
       let foundSelected = notifyState.defaultProfile === '';
@@ -6017,23 +6065,29 @@ export function createMonitorFrontend() {
     const { items, counts } = evaluated;
     const notifyBar = buildConsoleNotifyBar(doc);
 
-    const toolbar = doc.createElement('div');
-    toolbar.className = 'sm-console-toolbar';
+    const sidebar = doc.createElement('aside');
+    sidebar.className = 'sm-console-sidebar';
+    const caption = doc.createElement('h3');
+    caption.textContent = '监控状态';
 
     const pills = doc.createElement('div');
     pills.className = 'sm-filter-pills';
     const filterSpecs = [
-      ['all', `全部 (${counts.total})`, counts.total],
-      ['expired', `已过期 (${counts.expired})`, counts.expired],
-      ['urgent', `临期/紧急 (${counts.critical + counts.warning})`, counts.critical + counts.warning],
-      ['normal', `正常 (${counts.normal})`, counts.normal],
-      ['disabled', `已停用 (${counts.disabled})`, counts.disabled],
+      ['all', '全部', counts.total],
+      ['expired', '已过期', counts.expired],
+      ['urgent', '临期 / 紧急', counts.critical + counts.warning],
+      ['normal', '正常', counts.normal],
+      ['disabled', '已停用', counts.disabled],
     ];
     for (const [key, label, count] of filterSpecs) {
       const btn = doc.createElement('button');
       btn.type = 'button';
-      btn.className = `sm-filter-pill${consoleFilterStatus === key ? ' is-active' : ''}${count === 0 ? ' is-zero' : ''}`;
-      btn.textContent = label;
+      btn.className = 'sm-filter-pill';
+      btn.dataset.filter = key;
+      btn.setAttribute('aria-pressed', String(consoleFilterStatus === key));
+      const number = doc.createElement('strong');
+      number.textContent = String(count);
+      btn.append(label, number);
       btn.addEventListener('click', () => {
         consoleFilterStatus = key;
         renderConsole({ preserveEditor: false, resetScroll: true });
@@ -6055,14 +6109,21 @@ export function createMonitorFrontend() {
       renderConsoleListOnly(getEvaluated());
     });
 
-    filterRow.append(searchInput);
-    toolbar.append(pills, filterRow);
+    const addBtn = doc.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'sm-btn sm-btn-primary';
+    addBtn.textContent = '+ 新建监控';
+    addBtn.disabled = consoleBusy;
+    addBtn.addEventListener('click', () => openConsole({ view: 'editor', item: null }));
+
+    sidebar.append(caption, pills, notifyBar);
+    filterRow.append(consoleGlyph(doc, 'search'), searchInput, addBtn);
 
     const listWrap = doc.createElement('div');
     listWrap.className = 'sm-overview-list';
     listWrap.dataset.role = 'console-list';
 
-    consoleBodyEl.append(notifyBar, toolbar, listWrap);
+    consoleBodyEl.append(sidebar, filterRow, listWrap);
     populateConsoleList(listWrap, items);
   }
 
@@ -6094,8 +6155,10 @@ export function createMonitorFrontend() {
     const lead = doc.createElement('div');
     lead.className = 'sm-overview-lead';
 
-    const dot = doc.createElement('i');
-    dot.className = 'sm-dot';
+    const icon = doc.createElement('span');
+    icon.className = 'sm-overview-icon';
+    icon.dataset.kind = item.external || item.isCustomKind ? 'external' : item.kind;
+    icon.append(consoleGlyph(doc, icon.dataset.kind));
 
     const main = doc.createElement('div');
     main.className = 'sm-overview-main';
@@ -6153,8 +6216,9 @@ export function createMonitorFrontend() {
       .filter(Boolean)
       .join(' · ');
 
+    rSub.title = rSub.textContent;
     main.append(titleLine, rSub);
-    lead.append(dot, main);
+    lead.append(icon, main);
 
     if (!item.enabled) {
       const disabledBadge = doc.createElement('span');
@@ -6165,6 +6229,7 @@ export function createMonitorFrontend() {
       const right = doc.createElement('span');
       right.className = 'sm-overview-right';
       right.textContent = countdownParts(item).compact;
+      right.title = item.statusText;
       hitBtn.append(lead, right);
     }
 
@@ -6383,7 +6448,7 @@ export function createMonitorFrontend() {
     title.textContent = item.name;
 
     titleRow.append(backBtn, title);
-    headMain.append(badges, titleRow);
+    headMain.append(titleRow, badges);
     head.append(headMain);
     wrap.append(head);
 
@@ -6698,7 +6763,7 @@ export function createMonitorFrontend() {
         remindInput.type = 'text';
         remindInput.className = 'sm-input';
         remindInput.name = 'remindDays';
-        remindInput.placeholder = `留空使用全局默认（${getDefaultRemindDays().join(', ')}）`;
+        remindInput.placeholder = '例如 30, 7, 1';
         remindInput.value = draft.remindDays;
         remindInput.addEventListener('input', () => {
           draft.remindDays = remindInput.value;
@@ -6804,7 +6869,7 @@ export function createMonitorFrontend() {
       kBtn.className = `sm-kind-btn${(draft.kind || 'manual') === kindVal ? ' is-active' : ''}`;
       kBtn.setAttribute('role', 'tab');
       kBtn.setAttribute('aria-selected', String((draft.kind || 'manual') === kindVal));
-      kBtn.textContent = kindLabel;
+      kBtn.append(consoleGlyph(doc, kindVal), kindLabel);
       kBtn.disabled = consoleBusy || consoleParseBusy;
       kBtn.addEventListener('click', () => {
         if ((draft.kind || 'manual') === kindVal) return;
@@ -6980,7 +7045,14 @@ export function createMonitorFrontend() {
       grid.append(keyField.wrap);
     }
 
-    // Name (full width)
+    const sectionTitle = text => {
+      const title = doc.createElement('h4');
+      title.className = 'sm-form-section';
+      title.textContent = text;
+      grid.append(title);
+    };
+
+    sectionTitle('基本信息');
     const nameField = makeField('名称', { required: true, full: true });
     const nameInput = doc.createElement('input');
     nameInput.type = 'text';
@@ -7001,6 +7073,7 @@ export function createMonitorFrontend() {
 
     // Expire Date + quick shift buttons
     const dateField = makeField('到期日期', {
+      full: true,
       required: !isSub && !isAi,
       hint: isSub ? '自动同步；按量不限时套餐可留空' : isAi ? '可选；按余额/配额监控时可留空' : '',
     });
@@ -7067,6 +7140,7 @@ export function createMonitorFrontend() {
     grid.append(priceField.wrap);
 
     // Remind Days
+    sectionTitle('提醒与通知');
     const remindField = makeField('提前提醒天数', {
       hint: `留空则继承全局默认（${getDefaultRemindDays().join(', ')} 天）`,
     });
@@ -7074,7 +7148,7 @@ export function createMonitorFrontend() {
     remindInput.type = 'text';
     remindInput.className = 'sm-input';
     remindInput.name = 'remindDays';
-    remindInput.placeholder = `留空使用全局默认（${getDefaultRemindDays().join(', ')}）`;
+    remindInput.placeholder = '例如 30, 7, 1';
     remindInput.value = draft.remindDays;
     remindInput.addEventListener('input', () => {
       draft.remindDays = remindInput.value;
@@ -7249,6 +7323,7 @@ export function createMonitorFrontend() {
     grid.append(channelField.wrap);
 
     // Renew URL
+    sectionTitle('链接与备注');
     const urlField = makeField(isAi ? '控制台 / 充值链接' : '续费链接', { full: true });
     const urlInput = doc.createElement('input');
     urlInput.type = 'url';
@@ -7624,6 +7699,8 @@ export function createMonitorFrontend() {
       doc.addEventListener('keydown', onKeyDown);
       doc.defaultView?.addEventListener('resize', onResize);
 
+      systemTheme = doc.defaultView.matchMedia('(prefers-color-scheme: dark)');
+      systemTheme.addEventListener('change', syncVisibilityAttributes);
       const offTheme = ctx.theme?.onChange?.(theme => {
         currentHostTheme = theme || 'light';
         if (rootEl) {
@@ -7644,6 +7721,7 @@ export function createMonitorFrontend() {
       }, 60_000);
 
       cleanups = [
+        () => systemTheme.removeEventListener('change', syncVisibilityAttributes),
         () => doc.removeEventListener('pointerdown', onDocPointerDown),
         () => doc.removeEventListener('keydown', onKeyDown),
         () => doc.defaultView?.removeEventListener('resize', onResize),
