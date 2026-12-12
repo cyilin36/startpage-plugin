@@ -1219,7 +1219,7 @@ const STAGE_CSS = `
   --sm-border-hover: rgba(255, 255, 255, 0.3);
   --sm-highlight: rgba(255, 255, 255, 0.16);
   --sm-shadow: 0 28px 64px rgba(0, 0, 0, 0.56), 0 6px 20px rgba(0, 0, 0, 0.34);
-  --sm-thumb-shadow: -8px 12px 24px rgba(0, 0, 0, 0.34);
+  --sm-thumb-shadow: 0 4px 12px -3px rgba(0, 0, 0, 0.34);
   --sm-hover-halo: 0 0 16px 2px rgba(64, 57, 76, 0.48), -10px 16px 30px rgba(0, 0, 0, 0.44);
   --sm-fg: #ffffff;
   --sm-muted: rgba(255, 255, 255, 0.72);
@@ -1254,7 +1254,7 @@ const STAGE_CSS = `
   --sm-border-hover: rgba(15, 23, 42, 0.22);
   --sm-highlight: rgba(255, 255, 255, 0.8);
   --sm-shadow: 0 18px 46px rgba(15, 23, 42, 0.16), 0 4px 14px rgba(15, 23, 42, 0.08);
-  --sm-thumb-shadow: -8px 14px 28px rgba(15, 23, 42, 0.16);
+  --sm-thumb-shadow: 0 4px 12px -3px rgba(15, 23, 42, 0.16);
   --sm-hover-halo: -10px 18px 34px rgba(15, 23, 42, 0.22);
   --sm-fg: #1c1f24;
   --sm-muted: #5a6270;
@@ -1368,7 +1368,6 @@ const STAGE_CSS = `
   position: relative;
   flex: none;
   width: clamp(148px, 12.5vw, 172px);
-  z-index: 4;
   transform-style: preserve-3d;
   pointer-events: auto;
   transition: transform 0.44s var(--sm-spring), opacity 0.34s ease;
@@ -3117,6 +3116,9 @@ const STAGE_CSS = `
     border-radius: 16px;
   }
   .sm-stage-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
     padding: 15px 16px 12px;
   }
   .sm-stage-body {
@@ -3128,7 +3130,7 @@ const STAGE_CSS = `
   }
   .sm-console-backdrop { padding: 6px; }
   .sm-console-dialog { height: 100%; border-radius: 14px; }
-  .sm-console-head { padding: 10px; gap: 4px; }
+  .sm-console-head { padding: 10px 58px 10px 10px; gap: 4px; }
   .sm-console-title { font-size: 16px; }
   .sm-console-title svg, .sm-console-foot span + span,
   .sm-console-sidebar h3, .sm-filter-pill::before,
@@ -3919,6 +3921,8 @@ export function createMonitorFrontend() {
       consoleDraft = null;
       consoleError = '';
       consoleParsePreview = null;
+      clearCards('console');
+      clearCards('editor');
       resetConsoleScroll();
       if (consoleBodyEl) delete consoleBodyEl.dataset.view;
       render();
@@ -3962,6 +3966,7 @@ export function createMonitorFrontend() {
 
   function applySummaryResponse(data) {
     if (data && data.ok && Array.isArray(data.items)) {
+      if (!backendSummary && !consoleOpen && !stagedSlotId) expandFirstCard(data);
       backendSummary = data;
       lastSummaryFetchedAt = Date.now();
       return true;
@@ -4655,6 +4660,67 @@ export function createMonitorFrontend() {
     }
   }
 
+  const cardRenderers = new Map();
+  const monitorTypes = new Map();
+  const cardScopes = {};
+
+  function typeKey(item) {
+    return item.external && `${item.external.sourceId}:${item.kind}`;
+  }
+
+  function cardViews(item) {
+    return monitorTypes.get(typeKey(item)) ?? cardRenderers.get(item.external?.sourceId);
+  }
+
+  function discoverCards() {
+    const win = rootEl.ownerDocument.defaultView;
+    cardRenderers.clear();
+    monitorTypes.clear();
+    win.dispatchEvent(new win.CustomEvent('startpage.ext-monitor.cards.v1', {
+      detail: {
+        provide(sourceId, views) {
+          cardRenderers.set(sourceId, views);
+          for (const [kind, type] of Object.entries(views.types || {})) {
+            monitorTypes.set(`${sourceId}:${kind}`, type);
+          }
+        },
+      },
+    }));
+    if (consoleDraft?.kind.includes(':') && !consoleDraft.external && !monitorTypes.has(consoleDraft.kind)) {
+      consoleDraft.kind = 'manual';
+    }
+    if (consoleOpen && consoleView === 'editor') renderConsoleEditorView();
+    renderedStripSignature = null;
+    render();
+  }
+
+  function clearCards(view) {
+    cardScopes[view]?.abort();
+    delete cardScopes[view];
+  }
+
+  function renderCustomCard(parent, item, view) {
+    const views = cardViews(item);
+    const draw = views?.[view] ?? (view === 'thumbnail' ? null : views?.detail);
+    if (!draw) return false;
+
+    const container = parent.ownerDocument.createElement('div');
+    if (view === 'thumbnail') container.style.cssText = 'width:100%;height:100%';
+    const scope = cardScopes[view] ??= new AbortController();
+    try {
+      const result = draw({
+        container, item, view, signal: scope.signal,
+        refresh: () => fetchSummary({ silent: false }),
+      });
+      if (result === false) return false;
+      parent.append(container);
+      return true;
+    } catch (error) {
+      console.error('[ext-monitor]', item.id, view, error);
+      return false;
+    }
+  }
+
   function renderStrip(slots, evaluated) {
     if (!stripEl) return;
     const doc = stripEl.ownerDocument;
@@ -4667,6 +4733,7 @@ export function createMonitorFrontend() {
               s.kind,
               s.label,
               s.lead.id,
+              cardViews(s.lead)?.thumbnail ? s.lead : null,
               s.lead.kind || 'manual',
               s.lead.aiProvider || '',
               s.lead.status,
@@ -4686,6 +4753,7 @@ export function createMonitorFrontend() {
     }
 
     renderedStripSignature = sig;
+    clearCards('thumbnail');
     stripEl.replaceChildren();
 
     if (slots.length === 0) {
@@ -4790,50 +4858,52 @@ export function createMonitorFrontend() {
       btn.setAttribute('aria-pressed', String(isStaged));
       btn.setAttribute('aria-label', `${slot.label}，${lead.statusText}`);
 
-      const top = doc.createElement('div');
-      top.className = 'sm-thumb-top';
-      const cat = doc.createElement('span');
-      cat.className = 'sm-thumb-cat';
-      const dot = doc.createElement('i');
-      dot.className = 'sm-dot';
-      cat.append(dot, doc.createTextNode(slot.kind === 'stack' ? slot.label : statusBadgeText(lead.status)));
-      top.append(cat);
+      if (slot.kind === 'stack' || !renderCustomCard(btn, lead, 'thumbnail')) {
+        const top = doc.createElement('div');
+        top.className = 'sm-thumb-top';
+        const cat = doc.createElement('span');
+        cat.className = 'sm-thumb-cat';
+        const dot = doc.createElement('i');
+        dot.className = 'sm-dot';
+        cat.append(dot, doc.createTextNode(slot.kind === 'stack' ? slot.label : statusBadgeText(lead.status)));
+        top.append(cat);
 
-      const pill = doc.createElement('span');
-      pill.className = 'sm-stack-count';
-      pill.textContent =
-        slot.kind === 'stack'
-          ? `${slot.items.length} 项`
-          : lead.badge
-            ? lead.badge
-            : lead.kind === 'ai'
-              ? lead.aiProviderLabel || getAiProviderSpecClient(lead.aiProvider)?.label || lead.aiProvider || 'AI'
-              : lead.kind === 'subscription'
-                ? '订阅'
-                : lead.isCustomKind
-                  ? lead.kindLabel || lead.kind
-                  : lead.cycleLabel;
-      top.append(pill);
+        const pill = doc.createElement('span');
+        pill.className = 'sm-stack-count';
+        pill.textContent =
+          slot.kind === 'stack'
+            ? `${slot.items.length} 项`
+            : lead.badge
+              ? lead.badge
+              : lead.kind === 'ai'
+                ? lead.aiProviderLabel || getAiProviderSpecClient(lead.aiProvider)?.label || lead.aiProvider || 'AI'
+                : lead.kind === 'subscription'
+                  ? '订阅'
+                  : lead.isCustomKind
+                    ? lead.kindLabel || lead.kind
+                    : lead.cycleLabel;
+        top.append(pill);
 
-      const mid = doc.createElement('div');
-      mid.className = 'sm-thumb-mid';
-      const name = doc.createElement('span');
-      name.className = 'sm-thumb-name';
-      const displayName = slot.kind === 'stack' ? lead.name : slot.label;
-      name.textContent = displayName;
-      name.title = displayName;
-      const days = doc.createElement('span');
-      days.className = 'sm-thumb-days';
-      days.textContent = countInfo.compact;
-      mid.append(name, days);
+        const mid = doc.createElement('div');
+        mid.className = 'sm-thumb-mid';
+        const name = doc.createElement('span');
+        name.className = 'sm-thumb-name';
+        const displayName = slot.kind === 'stack' ? lead.name : slot.label;
+        name.textContent = displayName;
+        name.title = displayName;
+        const days = doc.createElement('span');
+        days.className = 'sm-thumb-days';
+        days.textContent = countInfo.compact;
+        mid.append(name, days);
 
-      const bar = doc.createElement('div');
-      bar.className = 'sm-thumb-bar';
-      const fill = doc.createElement('i');
-      fill.style.width = `${Math.round(clamp(lead.progress, 0, 1) * 100)}%`;
-      bar.append(fill);
+        const bar = doc.createElement('div');
+        bar.className = 'sm-thumb-bar';
+        const fill = doc.createElement('i');
+        fill.style.width = `${Math.round(clamp(lead.progress, 0, 1) * 100)}%`;
+        bar.append(fill);
 
-      btn.append(top, mid, bar);
+        btn.append(top, mid, bar);
+      }
       btn.setAttribute('aria-haspopup', 'dialog');
       btn.addEventListener('click', () => {
         if (slot.kind === 'stack') {
@@ -5069,7 +5139,10 @@ export function createMonitorFrontend() {
     return panel;
   }
 
-  function renderItemDetailBody(doc, container, item) {
+  function renderItemDetailBody(doc, container, item, view) {
+    const notifyState = getNotifyState();
+    if (renderCustomCard(container, item, view)) return notifyState;
+
     // Hero Countdown
     const hero = doc.createElement('div');
     hero.className = 'sm-hero';
@@ -5219,7 +5292,6 @@ export function createMonitorFrontend() {
     }
 
     // Metadata Grid
-    const notifyState = getNotifyState();
     const chDesc = describeItemChannels(item, notifyState);
     const grid = doc.createElement('div');
     grid.className = 'sm-meta-grid';
@@ -5333,7 +5405,7 @@ export function createMonitorFrontend() {
       container.append(noteEl);
     }
 
-    return { notifyState };
+    return notifyState;
   }
 
   function appendItemPrimaryActions(doc, btnGroup, item, { small = false } = {}) {
@@ -5414,6 +5486,7 @@ export function createMonitorFrontend() {
   function renderStageCard(slots, evaluated) {
     if (!stageCardEl) return;
     const doc = stageCardEl.ownerDocument;
+    clearCards('stage');
     stageCardEl.replaceChildren();
 
     if (stagedSlotId === null) return;
@@ -5606,7 +5679,7 @@ export function createMonitorFrontend() {
       body.append(tabs);
     }
 
-    const { notifyState } = renderItemDetailBody(doc, body, activeItem);
+    const notifyState = renderItemDetailBody(doc, body, activeItem, 'stage');
 
     // Footer Actions
     const foot = doc.createElement('div');
@@ -6324,7 +6397,7 @@ export function createMonitorFrontend() {
 
     const detailBody = doc.createElement('div');
     detailBody.className = 'sm-detail-body';
-    renderItemDetailBody(doc, detailBody, item);
+    renderItemDetailBody(doc, detailBody, item, 'console');
     wrap.append(detailBody);
 
     const actionsRow = doc.createElement('div');
@@ -6350,7 +6423,7 @@ export function createMonitorFrontend() {
     const editBtn = doc.createElement('button');
     editBtn.type = 'button';
     editBtn.className = 'sm-btn sm-btn-sm';
-    editBtn.textContent = item.external ? '通知配置' : '编辑';
+    editBtn.textContent = item.external && !monitorTypes.get(typeKey(item))?.editor ? '通知配置' : '编辑';
     editBtn.disabled = consoleBusy;
     editBtn.addEventListener('click', () => {
       openConsole({ view: 'editor', item, returnToDetailId: item.id });
@@ -6505,7 +6578,29 @@ export function createMonitorFrontend() {
     }
   }
 
+  function mountTypeEditor(type, item) {
+    const container = consoleBodyEl.ownerDocument.createElement('div');
+    container.className = 'sm-console-form';
+    consoleBodyEl.append(container);
+    const { signal } = cardScopes.editor = new AbortController();
+    async function done() {
+      if (signal.aborted) return;
+      consoleReturnToDetailId = null;
+      consoleFilterStatus = 'all';
+      consoleSearch = '';
+      exitEditorView();
+      renderConsole({ resetScroll: true });
+      await fetchSummary({ silent: false });
+    }
+    try {
+      type.editor({ container, item, signal, done });
+    } catch (error) {
+      container.textContent = error.message;
+    }
+  }
+
   function renderConsoleEditorView() {
+    clearCards('editor');
     const doc = consoleBodyEl.ownerDocument;
     consoleBodyEl.replaceChildren();
     consoleBodyEl.dataset.view = 'editor';
@@ -6702,7 +6797,12 @@ export function createMonitorFrontend() {
         });
       });
 
-      consoleBodyEl.append(head, form);
+      consoleBodyEl.append(head);
+      const type = monitorTypes.get(typeKey(draft));
+      if (type?.editor) {
+        mountTypeEditor(type, getEvaluated().items.find(it => it.id === draft.id));
+      }
+      consoleBodyEl.append(form);
       return;
     }
 
@@ -6716,13 +6816,14 @@ export function createMonitorFrontend() {
       ['manual', '手动到期'],
       ['subscription', '机场 / 节点订阅'],
       ['ai', 'AI 订阅'],
+      ...(!isEdit ? [...monitorTypes].filter(([, type]) => type.editor).map(([key, type]) => [key, type.label]) : []),
     ]) {
       const kBtn = doc.createElement('button');
       kBtn.type = 'button';
       kBtn.className = `sm-kind-btn${(draft.kind || 'manual') === kindVal ? ' is-active' : ''}`;
       kBtn.setAttribute('role', 'tab');
       kBtn.setAttribute('aria-selected', String((draft.kind || 'manual') === kindVal));
-      kBtn.append(consoleGlyph(doc, kindVal), kindLabel);
+      kBtn.append(consoleGlyph(doc, monitorTypes.has(kindVal) ? 'external' : kindVal), kindLabel);
       kBtn.disabled = consoleBusy || consoleParseBusy;
       kBtn.addEventListener('click', () => {
         if ((draft.kind || 'manual') === kindVal) return;
@@ -6735,6 +6836,12 @@ export function createMonitorFrontend() {
         renderConsole({ preserveEditor: false, resetScroll: true });
       });
       kindSwitch.append(kBtn);
+    }
+    const type = monitorTypes.get(draft.kind);
+    if (type?.editor) {
+      consoleBodyEl.append(head, kindSwitch);
+      mountTypeEditor(type, null);
+      return;
     }
     form.append(kindSwitch);
 
@@ -7288,6 +7395,8 @@ export function createMonitorFrontend() {
 
   function renderConsole({ preserveEditor = false, resetScroll = false } = {}) {
     if (!consoleBackdropEl || !consoleOpen) return;
+    clearCards('console');
+    if (consoleView !== 'editor') clearCards('editor');
     const prevView = consoleBodyEl?.dataset?.view || '';
     const viewChanged = prevView !== consoleView;
     const evaluated = getEvaluated();
@@ -7313,6 +7422,16 @@ export function createMonitorFrontend() {
 
     renderConsoleListView(evaluated);
     if (viewChanged || resetScroll) resetConsoleScroll();
+  }
+
+  function expandFirstCard(evaluated) {
+    const display = getDisplay();
+    if (!display.enabled || !display.defaultExpanded) return;
+    const first = buildStageSlots(evaluated.items, display)[0];
+    if (first) {
+      stagedSlotId = first.id;
+      stagedItemId = first.lead.id;
+    }
   }
 
   function renderStageOnlyIfOpen() {
@@ -7586,16 +7705,12 @@ export function createMonitorFrontend() {
         },
       ];
 
-      // Initial render + optional auto-open
-      const display = getDisplay();
-      const initialEvaluated = getEvaluated();
-      const initialSlots = buildStageSlots(initialEvaluated.items, display);
-      if (display.enabled && display.defaultExpanded && initialSlots.length > 0) {
-        stagedSlotId = initialSlots[0].id;
-        stagedItemId = initialSlots[0].lead.id;
-      }
-
-      render();
+      const win = doc.defaultView;
+      const changed = 'startpage.ext-monitor.cards-changed.v1';
+      win.addEventListener(changed, discoverCards);
+      cleanups.push(() => win.removeEventListener(changed, discoverCards));
+      expandFirstCard(getEvaluated());
+      discoverCards();
       void fetchSummary({ silent: true });
     },
     update(ctx) {
@@ -7623,6 +7738,9 @@ export function createMonitorFrontend() {
           /* Ignore cleanup failures during unmount. */
         }
       }
+      for (const view of Object.keys(cardScopes)) clearCards(view);
+      cardRenderers.clear();
+      monitorTypes.clear();
       currentCtx?.reportWorkArea?.(null);
       rootEl?.remove();
       rootEl = null;

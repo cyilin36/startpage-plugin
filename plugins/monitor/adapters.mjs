@@ -381,6 +381,7 @@ export function normalizeExternalReportedItem(
   if (customStatus) item.customStatus = customStatus;
   if (customStatusText) item.customStatusText = customStatusText;
   if (hero) item.hero = hero;
+  if (raw.cardData !== undefined) item.cardData = raw.cardData;
   if (customProgress !== null) item.customProgress = customProgress;
   if (progressLabel) item.progressLabel = progressLabel;
   if (progressValueText) item.progressValueText = progressValueText;

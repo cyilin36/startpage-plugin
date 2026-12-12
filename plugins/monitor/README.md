@@ -186,6 +186,104 @@ channel('startpage.ext-monitor.ai-providers.v1').subscribe(query => {
 });
 ```
 
+### 5. 自定义卡片
+
+沿用上面的推送或拉取协议。监控项可带任意 JSON 格式的 `cardData`，例如 NAS 数据源返回以下对象。该字段会进入前端摘要，开启持久化时也会写入缓存，请勿放入密钥。
+
+```js
+{
+  externalId: 'home', kind: 'nas', name: '家庭 NAS',
+  hero: { value: '42', unit: '%', compact: 'CPU 42%' },
+  cardData: { cpu: 42, history: [25, 30, 70, 51, 42] },
+}
+```
+
+接入插件的前端通过同一页面的 `window` 注册渲染函数。第一个参数与后端的 `source.id` 一致。在插件 `mount` 中调用 `installCards()`，保存返回的函数并在 `unmount` 中调用。
+
+```js
+function installCards() {
+  const query = 'startpage.ext-monitor.cards.v1';
+  const changed = () => window.dispatchEvent(new Event('startpage.ext-monitor.cards-changed.v1'));
+  function register({ detail }) {
+    detail.provide('ext-nas', {
+      thumbnail({ container, item }) {
+        if (item.kind !== 'nas') return false;
+        container.style.cssText = 'display:grid;align-content:center;gap:4px';
+        const value = document.createElement('strong');
+        value.textContent = 'CPU ' + item.cardData.cpu + '%';
+        value.style.color = '#3685ec';
+        container.append(item.name, value);
+      },
+      detail({ container, item, refresh, signal }) {
+        if (item.kind !== 'nas') return false;
+        const bars = document.createElement('div');
+        bars.style.cssText = 'height:80px;display:flex;align-items:end;gap:4px';
+        for (const value of item.cardData.history) {
+          const bar = document.createElement('div');
+          bar.style.cssText = 'flex:1;background:#3685ec;border-radius:4px';
+          bar.style.height = value + '%';
+          bar.title = value + '%';
+          bars.append(bar);
+        }
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.style.cssText = 'margin-top:12px;padding:6px 12px;border:0;border-radius:8px;background:#2463c9;color:white;cursor:pointer';
+        button.textContent = '刷新数据';
+        button.addEventListener('click', refresh, { signal });
+        container.append('CPU 使用率', bars, button);
+      },
+    });
+  }
+  window.addEventListener(query, register);
+  changed();
+  return () => {
+    window.removeEventListener(query, register);
+    changed();
+  };
+}
+```
+
+- `thumbnail` 接管单项缩略按钮内部，点击仍打开详情。「更多监控」保持汇总样式。
+- `detail` 共用在首页展开卡和监控台详情的正文。可单独提供 `stage` 或 `console` 覆盖对应正文。外框、标题、关闭和底部操作由监控插件管理。
+- 每个函数接收 `{ container, item, view, signal, refresh }`。根据 `item.kind` 或 `item.external.externalId` 自由分派，直接往容器写入 DOM、SVG、Canvas 或挂载组件。需要测量布局时等到下一帧。重绘、关闭或卸载会中止该视图的 `signal`，可用于销毁图表、取消请求或清理定时器。`refresh()` 重新读取监控摘要。
+- 未提供对应函数、同步返回 `false` 或同步抛错时使用默认模板。异步任务由接入插件自行处理。
+
+### 6. 在监控台注册可新建的类型
+
+在上一节的 `register` 中按数据源一次性提供 `types`。每个键对应后端上报的 `kind`，例如 `ext-nas` 的 `nas`。不同来源可以使用相同的种类名。类型注册独立于已上报的实例，设备列表为空时也能新建。
+
+```js
+detail.provide('ext-nas', {
+  types: {
+    nas: {
+      label: 'NAS',
+      thumbnail: drawThumbnail,
+      detail: drawDetail,
+      editor({ container, item, signal, done }) {
+        const form = document.createElement('form');
+        const name = document.createElement('input');
+        name.placeholder = '设备名称';
+        name.required = true;
+        name.value = item?.name || '';
+        const submit = document.createElement('button');
+        submit.textContent = item ? '保存设备' : '添加 NAS';
+        form.append(name, submit);
+        container.append(form);
+        form.onsubmit = async event => {
+          event.preventDefault();
+          await saveDevice({ id: item?.external.externalId, name: name.value }, signal);
+          await done();
+        };
+      },
+    },
+  },
+});
+```
+
+- `drawThumbnail`、`drawDetail` 对应上节的渲染函数。注册了类型的项使用该类型的渲染函数，未注册类型的项仍使用来源级渲染函数。只提供 `label` 和 `editor` 也能使用内置卡片。
+- 提供 `editor` 后，类型出现在「新建监控」中。新建时 `item` 为 `null`，编辑时传入已有监控项。切换类型、退出编辑或卸载时 `signal` 会中止。
+- 示例的 `saveDevice` 由接入插件实现。插件自行保存、修改或删除设备，通过前述推送或拉取协议更新列表，保持每台设备的 `externalId` 稳定。成功后调用 `done()` 返回总览并刷新。监控台继续单独管理通知和启停设置。
+
 ## 后端接口
 
 所有接口位于 `/api/plugins/ext-monitor/backend/` 下（沿用 Startpage 登录鉴权）：
