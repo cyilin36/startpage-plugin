@@ -75,13 +75,6 @@ export const settingsSchema = {
           visibleWhen: { key: 'display.enabled', equals: true },
         },
         {
-          key: 'display.defaultExpanded',
-          type: 'boolean',
-          label: '打开首页时默认展开首张台前卡',
-          default: false,
-          visibleWhen: { key: 'display.enabled', equals: true },
-        },
-        {
           key: 'display.maxSlots',
           type: 'number',
           label: '最大侧边槽位数',
@@ -309,7 +302,6 @@ export function readMonitorConfig(rawConfig) {
     cardTheme,
     consoleTheme: rawDisplay.consoleTheme ?? 'auto',
     autoHide: rawDisplay.autoHide === true,
-    defaultExpanded: rawDisplay.defaultExpanded === true,
     maxSlots: clampInt(rawDisplay.maxSlots, 2, 8, 5),
   };
 
