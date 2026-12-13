@@ -65,7 +65,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.7.0-beta1',
+  version: '1.7.1-beta1',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -2103,6 +2103,32 @@ const STAGE_CSS = `
   transition: background 0.18s ease;
 }
 .sm-overview-row:hover { background: var(--sm-pill-bg); }
+.sm-sort-handle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 26px;
+  height: 40px;
+  margin-right: -6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sm-muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.sm-sort-handle .sm-console-glyph { stroke-width: 3.5; }
+.sm-sort-handle:disabled { opacity: 0.35; cursor: default; }
+.sm-sort-handle:enabled:hover, .sm-sort-handle:focus-visible {
+  color: var(--sm-accent);
+  background: var(--sm-pill-bg-hover);
+}
+.sm-sort-handle:active { cursor: grabbing; }
+.sm-overview-row.is-dragging { background: var(--sm-pill-bg-hover); }
+.sm-overview-row[data-drop="before"] { box-shadow: inset 0 2px var(--sm-accent); }
+.sm-overview-row[data-drop="after"] { box-shadow: inset 0 -2px var(--sm-accent); }
 .sm-overview-row[data-status="normal"] { --tone: var(--sm-ok); }
 .sm-overview-icon {
   display: grid;
@@ -3049,6 +3075,8 @@ export function createMonitorFrontend() {
   let renewingId = null;
   let syncingId = null;
   let pendingSummary = null;
+  let pendingOrder = null;
+  let cancelDrag = null;
   let consoleCloseAnim = null;
   let consoleCloseBackdropAnim = null;
   let consoleCloseTimer = null;
@@ -3298,6 +3326,14 @@ export function createMonitorFrontend() {
     }
     const cfg = getMonitorConfig();
     return evaluateClientState(cfg, Date.now(), readLegacyItems(currentCtx?.config));
+  }
+
+  // Keep the original urgency order for alerts and the launcher indicator.
+  function displayItems(evaluated) {
+    const ids = pendingOrder ?? evaluated.itemOrder;
+    if (!ids?.length) return evaluated.items;
+    const rank = new Map(ids.map((id, index) => [id, index]));
+    return [...evaluated.items].sort((a, b) => (rank.get(a.id) ?? ids.length) - (rank.get(b.id) ?? ids.length));
   }
 
   function emptyDraft(item = null) {
@@ -3599,6 +3635,7 @@ export function createMonitorFrontend() {
   }
 
   function closeConsole() {
+    cancelDrag?.();
     if (!consoleOpen) return;
     const finishConsoleClose = () => {
       cancelConsoleClosing();
@@ -3685,6 +3722,7 @@ export function createMonitorFrontend() {
 
   async function fetchSummary({ silent = true } = {}) {
     if (!currentCtx?.backend?.request || pendingSummary) return;
+    const previous = backendSummary;
     pendingSummary = requestSummary(silent);
     if (consoleOpen) {
       renderConsoleHeader(getEvaluated());
@@ -3693,8 +3731,41 @@ export function createMonitorFrontend() {
     const data = await pendingSummary;
     pendingSummary = null;
     if (!active) return;
-    if (applySummaryResponse(data)) render();
+    // A mutation may already have returned a newer summary while this request was in flight.
+    if (backendSummary === previous && applySummaryResponse(data)) render();
     else if (consoleOpen) renderConsole({ preserveEditor: true });
+  }
+
+  async function saveOrder(ids, focusId) {
+    if (pendingOrder || consoleBusy || !currentCtx?.backend?.request) return;
+    pendingOrder = ids;
+    const signal = abortController.signal;
+    render();
+    try {
+      const response = await currentCtx.backend.request('items/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ ids }),
+        signal,
+      });
+      const data = await response.json().catch(() => null);
+      if (signal.aborted) return;
+      if (!response.ok || !applySummaryResponse(data?.summary)) {
+        if (response.status === 409) void fetchSummary();
+        throw new Error(data?.error || '保存监控项排序失败');
+      }
+    } catch (error) {
+      if (!signal.aborted) currentCtx.toast?.(error.message || '保存监控项排序失败', 'error');
+    } finally {
+      if (!signal.aborted) {
+        pendingOrder = null;
+        render();
+        if (consoleOpen && focusId && consoleView === 'list') {
+          const rows = consoleBodyEl.querySelectorAll('.sm-overview-row');
+          Array.from(rows).find(row => row.dataset.itemId === focusId)?.querySelector('.sm-sort-handle')?.focus();
+        }
+      }
+    }
   }
 
   async function renewItem(item) {
@@ -5146,6 +5217,7 @@ export function createMonitorFrontend() {
 
   function consoleGlyph(doc, name) {
     const paths = {
+      grip: 'M9 5h.1M15 5h.1M9 12h.1M15 12h.1M9 19h.1M15 19h.1',
       search: 'M16 16l5 5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0',
       refresh: 'M20 10a8 8 0 1 0-1 7 M20 4v6h-6',
       settings: 'M3 7h3m5 0h10M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
@@ -5301,7 +5373,17 @@ export function createMonitorFrontend() {
 
     const right = doc.createElement('span');
     right.textContent = `默认提前提醒：${getDefaultRemindDays().join(', ')} 天`;
-    consoleFootEl.append(left, right);
+    if (consoleView === 'list' && (pendingOrder || backendSummary?.itemOrder?.length)) {
+      const reset = doc.createElement('button');
+      reset.type = 'button';
+      reset.className = 'sm-row-act-btn';
+      reset.disabled = consoleBusy || !!pendingOrder;
+      reset.textContent = pendingOrder ? '正在保存排序…' : '恢复按紧急程度排序';
+      reset.addEventListener('click', () => void saveOrder([]));
+      consoleFootEl.append(left, reset);
+    } else {
+      consoleFootEl.append(left, right);
+    }
   }
 
   function matchesStatusFilter(item, filterStatus) {
@@ -5425,7 +5507,8 @@ export function createMonitorFrontend() {
     consoleBodyEl.replaceChildren();
     consoleBodyEl.dataset.view = 'list';
 
-    const { items, counts } = evaluated;
+    const { counts } = evaluated;
+    const items = displayItems(evaluated);
     const notifyBar = buildConsoleNotifyBar(doc);
 
     const sidebar = doc.createElement('aside');
@@ -5494,7 +5577,104 @@ export function createMonitorFrontend() {
     if (!consoleBodyEl) return;
     const listWrap = consoleBodyEl.querySelector?.('[data-role="console-list"]');
     if (!listWrap) return;
-    populateConsoleList(listWrap, evaluated.items);
+    populateConsoleList(listWrap, displayItems(evaluated));
+  }
+
+  function buildSortHandle(row, item) {
+    const handle = row.ownerDocument.createElement('button');
+    handle.type = 'button';
+    handle.className = 'sm-sort-handle';
+    handle.title = '拖动调整顺序，或按 ↑ ↓ 移动。启用项顺序同步至台前调度';
+    handle.setAttribute('aria-label', `调整「${item.name}」顺序，按上下方向键移动`);
+    handle.disabled = consoleBusy || !!pendingOrder || !backendSummary;
+    handle.append(consoleGlyph(row.ownerDocument, 'grip'));
+
+    const groupRows = () => Array.from(row.parentElement.querySelectorAll(
+      `.sm-overview-row[data-enabled="${row.dataset.enabled}"]`,
+    ));
+    function move(rows, from, to, keyboard = false) {
+      if (to === from || to < 0 || to >= rows.length) return;
+      // Replace only visible positions so filtering never moves hidden items.
+      const visible = rows.map(el => el.dataset.itemId);
+      const members = new Set(visible);
+      visible.splice(to, 0, ...visible.splice(from, 1));
+      let index = 0;
+      const ids = displayItems(getEvaluated()).map(it => members.has(it.id) ? visible[index++] : it.id);
+      void saveOrder(ids, keyboard ? item.id : null);
+    }
+
+    handle.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault();
+      if (cancelDrag) return;
+      const rows = groupRows();
+      const from = rows.indexOf(row);
+      move(rows, from, from + (event.key === 'ArrowUp' ? -1 : 1), true);
+    });
+
+    handle.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !event.isPrimary || cancelDrag || handle.disabled) return;
+      const rows = groupRows();
+      if (rows.length < 2) return;
+      const from = rows.indexOf(row);
+      const win = row.ownerDocument.defaultView;
+      const toolbar = consoleBodyEl.querySelector('.sm-filter-inputs');
+      let y = event.clientY;
+      let to = from;
+      let frame;
+      handle.setPointerCapture(event.pointerId);
+      row.classList.add('is-dragging');
+
+      function preview() {
+        const bounds = consoleBodyEl.getBoundingClientRect();
+        const top = Math.max(bounds.top, toolbar.getBoundingClientRect().bottom);
+        const speed = y < top + 30 ? -9 : y > bounds.bottom - 30 ? 9 : 0;
+        const oldScroll = consoleBodyEl.scrollTop;
+        if (speed) consoleBodyEl.scrollTop += speed;
+        let target = 0;
+        for (const el of rows) {
+          if (el === row) continue;
+          const rect = el.getBoundingClientRect();
+          // Crossing into the target's middle third should work in either direction.
+          const threshold = target < from ? 2 / 3 : 1 / 3;
+          if (y < rect.top + rect.height * threshold) break;
+          target++;
+        }
+        if (to !== target) {
+          delete rows[to].dataset.drop;
+          to = target;
+          if (to !== from) rows[to].dataset.drop = to < from ? 'before' : 'after';
+        }
+        if (oldScroll !== consoleBodyEl.scrollTop) frame = win.requestAnimationFrame(preview);
+      }
+
+      function drag(e) {
+        if (e.pointerId !== event.pointerId) return;
+        y = e.clientY;
+        win.cancelAnimationFrame(frame);
+        preview();
+      }
+      function cancel() {
+        win.cancelAnimationFrame(frame);
+        handle.removeEventListener('pointermove', drag);
+        handle.removeEventListener('pointerup', drop);
+        handle.removeEventListener('lostpointercapture', cancel);
+        if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+        row.classList.remove('is-dragging');
+        delete rows[to].dataset.drop;
+        cancelDrag = null;
+      }
+      function drop(e) {
+        if (e.pointerId !== event.pointerId) return;
+        cancel();
+        move(rows, from, to);
+      }
+      cancelDrag = cancel;
+      handle.addEventListener('pointermove', drag);
+      handle.addEventListener('pointerup', drop);
+      handle.addEventListener('lostpointercapture', cancel);
+    });
+    return handle;
   }
 
   function buildOverviewRow(doc, item, notifyState) {
@@ -5624,11 +5804,12 @@ export function createMonitorFrontend() {
     });
 
     actions.append(switchBtn, editBtn);
-    row.append(hitBtn, actions);
+    row.append(buildSortHandle(row, item), hitBtn, actions);
     return row;
   }
 
   function populateConsoleList(listWrap, allItems) {
+    cancelDrag?.();
     const doc = listWrap.ownerDocument;
     listWrap.replaceChildren();
 
@@ -6842,6 +7023,7 @@ export function createMonitorFrontend() {
 
   function renderConsole({ preserveEditor = false, resetScroll = false } = {}) {
     if (!consoleBackdropEl || !consoleOpen) return;
+    cancelDrag?.();
     clearCards('console');
     if (consoleView !== 'editor') clearCards('editor');
     const prevView = consoleBodyEl?.dataset?.view || '';
@@ -6875,7 +7057,7 @@ export function createMonitorFrontend() {
     if (!rootEl) return;
     const display = getDisplay();
     const evaluated = getEvaluated();
-    const slots = buildStageSlots(evaluated.items, display);
+    const slots = buildStageSlots(displayItems(evaluated), display);
 
     const leadStatus = evaluated.items.find(it => it.enabled)?.status || 'normal';
     if (grabberDotEl) {
@@ -7057,6 +7239,7 @@ export function createMonitorFrontend() {
       };
       const onKeyDown = event => {
         if (event.key !== 'Escape') return;
+        if (cancelDrag) return cancelDrag();
         if (consoleOpen) {
           if (consoleView === 'editor') {
             exitEditorView();
@@ -7135,6 +7318,8 @@ export function createMonitorFrontend() {
       void fetchSummary({ silent: true });
     },
     unmount() {
+      cancelDrag?.();
+      pendingOrder = null;
       active = false;
       cancelConsoleClosing();
       clearPeekTimer();

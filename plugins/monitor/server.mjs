@@ -277,6 +277,7 @@ function normalizeStorage(rawDoc) {
     : [];
   return {
     itemsInitialized: raw.itemsInitialized === true,
+    itemOrder: Array.isArray(raw.itemOrder) ? raw.itemOrder.filter(id => typeof id === 'string') : [],
     items,
     externalItems: normalizeExternalItemsStore(raw.externalItems),
     externalOverrides: normalizeExternalOverrides(raw.externalOverrides),
@@ -827,7 +828,7 @@ export function createMonitorBackend(dependencies = {}) {
           externalState = { items: [], externalOverrides: data.externalOverrides, externalItems: data.externalItems };
         }
 
-        async function readStorage({ migrateLegacy = true } = {}) {
+        async function readStorage({ migrateLegacy = true, strict = false } = {}) {
           let storage;
           if (!currentCtx.storage || typeof currentCtx.storage.read !== 'function') {
             storage = normalizeStorage(null);
@@ -835,7 +836,8 @@ export function createMonitorBackend(dependencies = {}) {
             try {
               const doc = await currentCtx.storage.read();
               storage = normalizeStorage(doc);
-            } catch {
+            } catch (error) {
+              if (strict) throw error;
               storage = normalizeStorage(null);
             }
           }
@@ -883,6 +885,7 @@ export function createMonitorBackend(dependencies = {}) {
           return {
             ok: true,
             ...evaluated,
+            itemOrder: storage.itemOrder,
             display: config.display,
             subscription: {
               syncIntervalHours: config.subscription.syncIntervalHours,
@@ -2218,6 +2221,37 @@ export function createMonitorBackend(dependencies = {}) {
           };
         }
 
+        async function handleReorderItems(payload) {
+          if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
+          const ids = payload?.ids;
+          if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string') || new Set(ids).size !== ids.length) {
+            return { status: 400, body: { ok: false, error: '监控项排序参数无效。' } };
+          }
+          let storage;
+          try {
+            storage = await readStorage({ strict: true });
+          } catch (error) {
+            return storageErrorResponse(error);
+          }
+          const config = readMonitorConfig(getSavedConfig());
+          const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
+          const current = new Set(evaluated.items.map(item => item.id));
+          // An empty order restores urgency sorting. Otherwise require all IDs, including external items.
+          if (ids.length && (ids.length !== current.size || ids.some(id => !current.has(id)))) {
+            return { status: 409, body: { ok: false, error: '监控项已变化，请刷新后重新排序。' } };
+          }
+          storage.itemOrder = ids;
+          try {
+            await writeStorageOrThrow(storage);
+          } catch (error) {
+            return storageErrorResponse(error);
+          }
+          return {
+            status: 200,
+            body: { ok: true, summary: buildSummaryPayload(config, evaluated, storage, externalSources) },
+          };
+        }
+
         async function handleDeleteItem(payload) {
           if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
           if (!isObject(payload) || typeof payload.id !== 'string' || !payload.id.trim()) {
@@ -2225,6 +2259,7 @@ export function createMonitorBackend(dependencies = {}) {
           }
           const targetId = payload.id.trim();
           const storage = await readStorage();
+          storage.itemOrder = storage.itemOrder.filter(id => id !== targetId);
 
           if (isExternalItemId(targetId)) {
             const { mergedItems } = collectExternalItemsAndSources(storage);
@@ -2594,6 +2629,20 @@ export function createMonitorBackend(dependencies = {}) {
               return;
             }
             const outcome = await enqueue(() => handleDeleteItem(payload));
+            reply(res, outcome.status, outcome.body);
+          }),
+        );
+
+        unregister.push(
+          ctx.route('POST', 'items/reorder', async (req, res) => {
+            let payload;
+            try {
+              payload = await readPayload(req, { allowEmpty: false });
+            } catch {
+              reply(res, 400, { ok: false, error: '请求参数无效。' });
+              return;
+            }
+            const outcome = await enqueue(() => handleReorderItems(payload));
             reply(res, outcome.status, outcome.body);
           }),
         );
