@@ -65,7 +65,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.7.1',
+  version: '1.7.0-beta1',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -1487,6 +1487,7 @@ const STAGE_CSS = `
 /* Side Thumbnail Strip ("The Cast") */
 .sm-strip {
   position: relative;
+  align-self: stretch;
   display: flex;
   flex-direction: column;
   gap: 11px;
@@ -1501,14 +1502,12 @@ const STAGE_CSS = `
 /* Thumbnail Slot */
 .sm-slot {
   position: relative;
-  width: clamp(148px, 12.5vw, 172px);
-  height: 70px;
+  flex: none;
   transform-style: preserve-3d;
   pointer-events: auto;
   transition: transform 0.44s var(--sm-spring), opacity 0.34s ease;
 }
 .sm-slot.is-empty {
-  height: 58px;
   opacity: 0.9;
 }
 .sm-slot.is-empty:hover,
@@ -1594,7 +1593,7 @@ const STAGE_CSS = `
 .sm-thumb-btn {
   position: relative;
   width: 100%;
-  height: 100%;
+  gap: 6px;
   border-radius: 14px;
   border: 1px solid var(--sm-border);
   box-shadow: inset 0 1px 0 var(--sm-highlight), var(--sm-thumb-shadow);
@@ -2938,13 +2937,6 @@ const STAGE_CSS = `
   .sm-launcher-slot {
     width: 152px;
   }
-  .sm-slot {
-    width: 152px;
-    height: 68px;
-  }
-  .sm-slot.is-empty {
-    height: 54px;
-  }
 }
 
 @media (max-width: 720px) {
@@ -2953,8 +2945,6 @@ const STAGE_CSS = `
   .sm-launcher-slot { width: 156px; }
   .sm-console-launcher { padding: 8px 10px; font-size: 11.5px; gap: 6px; }
   .sm-strip { gap: 9px; }
-  .sm-slot { width: 156px; height: 66px; }
-  .sm-slot.is-empty { height: 52px; }
   .sm-console-backdrop { padding: 6px; }
   .sm-console-dialog { height: 100%; border-radius: 14px; }
   .sm-console-head { padding: 10px calc(var(--sp-settings-fab-size) + 20px) 10px 10px; gap: 4px; }
