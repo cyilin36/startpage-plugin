@@ -65,7 +65,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.7.1-beta1',
+  version: '1.7.0-rc3',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -135,7 +135,8 @@ export const manifest = {
           {
             key: 'display.maxSlots',
             type: 'number',
-            label: '最大侧边槽位数',
+            label: '单屏最多显示卡片数',
+            description: '超出后可在卡片区上下滚动。屏幕较矮时，实际显示数量会自动减少。',
             min: 2,
             max: 8,
             step: 1,
@@ -1018,40 +1019,6 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
   return { today, items, counts };
 }
 
-function buildStageSlots(items, display) {
-  const active = items.filter(item => item.enabled);
-  const maxSlots = display.maxSlots || 5;
-  if (active.length === 0) return [];
-
-  if (active.length <= maxSlots) {
-    return active.map(item => ({
-      id: `item:${item.id}`,
-      kind: 'single',
-      label: item.name,
-      lead: item,
-      items: [item],
-    }));
-  }
-
-  const directCount = Math.max(1, maxSlots - 1);
-  const slots = active.slice(0, directCount).map(item => ({
-    id: `item:${item.id}`,
-    kind: 'single',
-    label: item.name,
-    lead: item,
-    items: [item],
-  }));
-  const rest = active.slice(directCount);
-  slots.push({
-    id: 'group:overflow',
-    kind: 'stack',
-    label: '更多监控',
-    lead: rest[0],
-    items: rest,
-  });
-  return slots;
-}
-
 function statusBadgeText(status) {
   switch (status) {
     case 'expired':
@@ -1403,12 +1370,12 @@ const STAGE_CSS = `
 }
 .sm-root[data-dock="left"][data-launcher-collapsed="false"] .sm-launcher-slot:hover,
 .sm-root[data-dock="left"][data-launcher-collapsed="false"] .sm-launcher-slot:focus-within {
-  transform: rotateY(2deg) translate3d(14px, -2px, 28px) scale(1.055);
+  transform: rotateY(2deg) translate3d(14px, -2px, var(--sm-launcher-depth, 28px)) scale(1.055);
   z-index: 5;
 }
 .sm-root[data-dock="right"][data-launcher-collapsed="false"] .sm-launcher-slot:hover,
 .sm-root[data-dock="right"][data-launcher-collapsed="false"] .sm-launcher-slot:focus-within {
-  transform: rotateY(-2deg) translate3d(-14px, -2px, 28px) scale(1.055);
+  transform: rotateY(-2deg) translate3d(-14px, -2px, var(--sm-launcher-depth, 28px)) scale(1.055);
   z-index: 5;
 }
 
@@ -1488,11 +1455,29 @@ const STAGE_CSS = `
 .sm-strip {
   position: relative;
   align-self: stretch;
+  min-height: 0;
+  box-sizing: border-box;
+  /* Allow the tilted card and its shadow to paint outside the list without moving the dock. */
+  --sm-hover-space: 104px;
+  margin: calc(-1 * var(--sm-hover-space));
+  margin-bottom: calc(8px - var(--sm-hover-space));
+  padding: var(--sm-hover-space);
+  scroll-padding: var(--sm-hover-space);
+  pointer-events: none;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  perspective: 840px;
+  perspective-origin: center calc(50% - 20px);
+}
+.sm-strip::-webkit-scrollbar { display: none; }
+.sm-strip-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 11px;
-  padding: 0 0 8px;
   transform-style: preserve-3d;
+  /* The tilted buttons sit behind this plane in 3D. Only the slots should receive clicks. */
   pointer-events: none;
 }
 .sm-strip[hidden] {
@@ -1538,18 +1523,10 @@ const STAGE_CSS = `
 .sm-slot:hover,
 .sm-slot:focus-within {
   transition-delay: 0ms !important;
+  translate: var(--sm-reveal, none);
 }
-
-.sm-stack-layer {
-  position: absolute;
-  inset: 0;
-  border-radius: 14px;
-  background: var(--sm-surface-back);
-  border: 1px solid var(--sm-border);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  pointer-events: none;
-  transition: transform 0.44s var(--sm-spring), opacity 0.3s ease;
+.sm-slot:not(:hover):not(:focus-within) {
+  clip-path: var(--sm-edge-clip, none);
 }
 
 .sm-root[data-dock="left"] .sm-slot {
@@ -1560,10 +1537,6 @@ const STAGE_CSS = `
   transform-origin: right center;
   transform: rotateY(-18deg) translateZ(0);
 }
-.sm-root[data-dock="left"] .sm-stack-back-1 { transform: translate3d(5px, -5px, -10px); opacity: 0.78; }
-.sm-root[data-dock="left"] .sm-stack-back-2 { transform: translate3d(10px, -10px, -20px); opacity: 0.48; }
-.sm-root[data-dock="right"] .sm-stack-back-1 { transform: translate3d(-5px, -5px, -10px); opacity: 0.78; }
-.sm-root[data-dock="right"] .sm-stack-back-2 { transform: translate3d(-10px, -10px, -20px); opacity: 0.48; }
 
 .sm-root[data-collapsed="false"] .sm-dock:hover .sm-slot:not(:hover):not(:focus-within) {
   opacity: 0.82;
@@ -1585,15 +1558,10 @@ const STAGE_CSS = `
   transform: rotateY(-2deg) translate3d(-14px, -2px, 28px) scale(1.055);
   z-index: 5;
 }
-.sm-root[data-dock="left"] .sm-slot:hover .sm-stack-back-1 { transform: translate3d(9px, -8px, -10px) rotate(-1.5deg); }
-.sm-root[data-dock="left"] .sm-slot:hover .sm-stack-back-2 { transform: translate3d(17px, -15px, -20px) rotate(-3deg); }
-.sm-root[data-dock="right"] .sm-slot:hover .sm-stack-back-1 { transform: translate3d(-9px, -8px, -10px) rotate(1.5deg); }
-.sm-root[data-dock="right"] .sm-slot:hover .sm-stack-back-2 { transform: translate3d(-17px, -15px, -20px) rotate(3deg); }
 
 .sm-thumb-btn {
   position: relative;
   width: 100%;
-  gap: 6px;
   border-radius: 14px;
   border: 1px solid var(--sm-border);
   box-shadow: inset 0 1px 0 var(--sm-highlight), var(--sm-thumb-shadow);
@@ -2236,6 +2204,21 @@ const STAGE_CSS = `
   gap: 12px;
   flex: none;
 }
+.sm-stage-toggle {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sm-accent);
+  cursor: pointer;
+}
+.sm-stage-toggle[aria-pressed="false"] { color: var(--sm-muted); }
+.sm-stage-toggle:hover { background: var(--sm-pill-bg-hover); }
+.sm-stage-toggle:disabled { opacity: 0.5; cursor: default; }
 .sm-row-switch {
   appearance: none;
   position: relative;
@@ -2970,7 +2953,7 @@ const STAGE_CSS = `
   .sm-root[data-dock="right"] .sm-dock { right: 8px; gap: 9px; }
   .sm-launcher-slot { width: 156px; }
   .sm-console-launcher { padding: 8px 10px; font-size: 11.5px; gap: 6px; }
-  .sm-strip { gap: 9px; }
+  .sm-strip-list { gap: 9px; }
   .sm-console-backdrop { padding: 6px; }
   .sm-console-dialog { height: 100%; border-radius: 14px; }
   .sm-console-head { padding: 10px calc(var(--sp-settings-fab-size) + 20px) 10px 10px; gap: 4px; }
@@ -3022,10 +3005,11 @@ const STAGE_CSS = `
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* Instant depth changes can move the button out from under the pointer. */
+  .sm-launcher-slot { --sm-launcher-depth: 0px; }
   .sm-strip,
   .sm-slot,
   .sm-launcher-slot,
-  .sm-stack-layer,
   .sm-grabber,
   .sm-console-launcher,
   .sm-console-backdrop,
@@ -3059,6 +3043,8 @@ export function createMonitorFrontend() {
   let launcherDotEl = null;
   let launcherBadgeEl = null;
   let stripEl = null;
+  let stripListEl = null;
+  let stripObserver = null;
   let consoleBackdropEl = null;
   let consoleDialogEl = null;
   let consoleHeadEl = null;
@@ -3473,7 +3459,7 @@ export function createMonitorFrontend() {
     if (!rootEl) return;
     const display = getDisplay();
     const narrow = isNarrowViewport();
-    const stripVisible = display.enabled;
+    const stripVisible = display.enabled && stripListEl?.childElementCount > 0;
     const launcherAutoHide = narrow;
     const stripAutoHide = display.autoHide || narrow;
     const hasCollapsible = launcherAutoHide || (stripVisible && stripAutoHide);
@@ -3493,7 +3479,10 @@ export function createMonitorFrontend() {
     rootEl.dataset.collapsed = stripCollapsed ? 'true' : 'false';
     rootEl.dataset.launcherCollapsed = launcherCollapsed ? 'true' : 'false';
     rootEl.dataset.console = consoleOpen ? 'open' : 'closed';
-    if (stripEl) stripEl.hidden = !stripVisible;
+    if (stripEl && stripEl.hidden === stripVisible) {
+      stripEl.hidden = !stripVisible;
+      if (stripVisible) measureStrip();
+    }
     if (sensorEl) sensorEl.hidden = !hasCollapsible;
     if (grabberEl) {
       grabberEl.setAttribute('aria-expanded', String(!collapsed));
@@ -3736,7 +3725,7 @@ export function createMonitorFrontend() {
     else if (consoleOpen) renderConsole({ preserveEditor: true });
   }
 
-  async function saveOrder(ids, focusId) {
+  async function saveOrder(ids) {
     if (pendingOrder || consoleBusy || !currentCtx?.backend?.request) return;
     pendingOrder = ids;
     const signal = abortController.signal;
@@ -3760,10 +3749,6 @@ export function createMonitorFrontend() {
       if (!signal.aborted) {
         pendingOrder = null;
         render();
-        if (consoleOpen && focusId && consoleView === 'list') {
-          const rows = consoleBodyEl.querySelectorAll('.sm-overview-row');
-          Array.from(rows).find(row => row.dataset.itemId === focusId)?.querySelector('.sm-sort-handle')?.focus();
-        }
       }
     }
   }
@@ -3900,7 +3885,11 @@ export function createMonitorFrontend() {
     }
   }
 
-  async function toggleItemEnabled(item) {
+  function toggleItemEnabled(item) {
+    return updateItemFlag(item, 'items/toggle', { enabled: !item.enabled });
+  }
+
+  async function updateItemFlag(item, route, flag, message) {
     if (consoleBusy || !item?.id) return;
     if (!currentCtx?.backend?.request) {
       currentCtx?.toast?.('当前环境未连接监控后端服务', 'error');
@@ -3909,10 +3898,10 @@ export function createMonitorFrontend() {
     consoleBusy = true;
     renderConsole({ preserveEditor: true });
     try {
-      const response = await currentCtx.backend.request('items/toggle', {
+      const response = await currentCtx.backend.request(route, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ id: item.id, enabled: !item.enabled }),
+        body: JSON.stringify({ id: item.id, ...flag }),
         ...(abortController ? { signal: abortController.signal } : {}),
       });
       if (!active) return;
@@ -3925,7 +3914,7 @@ export function createMonitorFrontend() {
       }
       if (data.summary) applySummaryResponse(data.summary);
       consoleBusy = false;
-      currentCtx.toast?.(data.message || '状态已更新', 'success');
+      currentCtx.toast?.(data.message || message || '状态已更新', 'success');
       render();
     } catch (error) {
       if (!active) return;
@@ -4456,42 +4445,66 @@ export function createMonitorFrontend() {
     return true;
   }
 
-  function renderStrip(slots, evaluated) {
+  function clipStripCards() {
+    if (!stripEl || stripEl.hidden) return;
+    // Clip in each card's untransformed coordinates. The strip padding is for hover only.
+    const top = stripEl.scrollTop;
+    const space = stripListEl.offsetTop;
+    const bottom = top + stripEl.clientHeight - space * 2;
+    for (const slot of stripListEl.children) {
+      const start = slot.offsetTop;
+      const end = start + slot.offsetHeight;
+      // Allow for rounding of layout pixels at either end of the scroll range.
+      const above = top - start;
+      const below = end - bottom;
+      const outside = end <= top || start >= bottom;
+      const partial = !outside && (above > 1 || below > 1);
+      const clip = partial
+        ? `inset(${above > 1 ? above : -space}px -${space}px ${below > 1 ? below : -space}px)` : '';
+      // Reveal a partial card on hover without scrolling the list or moving its neighbours.
+      const reveal = partial && slot.offsetHeight <= bottom - top;
+      slot.style.clipPath = outside ? 'inset(50%)' : reveal ? '' : clip;
+      slot.style.setProperty('--sm-edge-clip', reveal ? clip : '');
+      slot.style.setProperty('--sm-reveal', reveal ? `0 ${above > 1 ? above : -below}px` : '');
+    }
+  }
+
+  function measureStrip() {
+    if (!stripEl || stripEl.hidden) return;
+    // Use actual card heights, including custom thumbnails. Flex also limits the strip to the viewport.
+    const limit = getDisplay().maxSlots;
+    const last = stripListEl.children[limit - 1];
+    stripEl.style.maxHeight = !last || stripListEl.childElementCount <= limit
+      ? '' : `${last.offsetTop + last.offsetHeight + stripListEl.offsetTop * 2}px`;
+    clipStripCards();
+  }
+
+  function renderStrip(items, evaluated) {
     if (!stripEl) return;
     const doc = stripEl.ownerDocument;
-    const sig =
-      slots.length === 0
-        ? `empty:${evaluated.counts.total}`
-        : JSON.stringify(
-            slots.map(s => [
-              s.id,
-              s.kind,
-              s.label,
-              s.lead.id,
-              cardRenderer(s.lead, s.kind === 'stack' ? 'stack' : 'thumbnail') ? s.lead : null,
-              s.lead.kind || 'manual',
-              s.lead.aiProvider || '',
-              s.lead.status,
-              s.lead.cycleLabel,
-              countdownParts(s.lead).compact,
-              s.lead.traffic?.usedPercent ?? null,
-              s.lead.ai?.compactText || '',
-              s.lead.ai?.status || '',
-              Math.round(clamp(s.lead.progress, 0, 1) * 100),
-              s.items.length,
-            ]),
-          );
+    const display = getDisplay();
+    const sig = JSON.stringify([display.maxSlots, evaluated.counts.total, evaluated.counts.enabled,
+      items.map(item => [
+        item.id, item.name, item.kind, item.status, item.statusText, item.cycleLabel, item.badge,
+        item.aiProviderLabel, item.kindLabel, countdownParts(item).compact, item.progress,
+        cardRenderer(item, 'thumbnail') ? item : null,
+      ]),
+    ]);
+    if (sig === renderedStripSignature) return;
 
-    if (sig === renderedStripSignature && (stripEl.children?.length || 0) > 0) {
-      return;
-    }
-
+    const scrollTop = stripEl.scrollTop;
     renderedStripSignature = null;
+    stripObserver?.disconnect();
     clearCards('thumbnail');
-    clearCards('stack');
-    stripEl.replaceChildren();
+    stripListEl.replaceChildren();
+    stripEl.style.maxHeight = '';
 
-    if (slots.length === 0) {
+    if (items.length === 0) {
+      // When every active item was explicitly hidden, leave only the launcher.
+      if (evaluated.counts.enabled > 0) {
+        renderedStripSignature = sig;
+        return;
+      }
       const slotEl = doc.createElement('div');
       slotEl.className = 'sm-slot is-empty';
       slotEl.dataset.status = 'normal';
@@ -4526,12 +4539,11 @@ export function createMonitorFrontend() {
         openConsole({ view: evaluated.counts.total === 0 ? 'editor' : 'list' });
       });
       slotEl.append(btn);
-      stripEl.append(slotEl);
+      stripListEl.append(slotEl);
       renderedStripSignature = sig;
       return;
     }
 
-    const display = getDisplay();
     const shouldPlayEntrance =
       !stripEntrancePlayed &&
       !prefersReducedMotion(doc) &&
@@ -4542,7 +4554,6 @@ export function createMonitorFrontend() {
     }
 
     const isRight = display.dockSide === 'right';
-    const center = (slots.length - 1) / 2;
 
     if (shouldPlayEntrance && launcherSlotEl && typeof launcherSlotEl.animate === 'function') {
       const edgeX = isRight ? 36 : -36;
@@ -4568,64 +4579,48 @@ export function createMonitorFrontend() {
       );
     }
 
-    slots.forEach((slot, index) => {
-      const lead = slot.lead;
+    items.forEach((lead, index) => {
       const countInfo = countdownParts(lead);
-
       const slotEl = doc.createElement('div');
-      slotEl.className = `sm-slot${slot.kind === 'stack' ? ' is-stack' : ''}`;
+      slotEl.className = 'sm-slot';
       slotEl.dataset.status = lead.status;
-      slotEl.dataset.slotId = slot.id;
+      slotEl.dataset.slotId = `item:${lead.id}`;
       setCssVar(slotEl, '--slot-i', String(index));
-      setCssVar(slotEl, '--slot-offset', String(index - center));
-
-      if (slot.kind === 'stack') {
-        const back2 = doc.createElement('div');
-        back2.className = 'sm-stack-layer sm-stack-back-2';
-        const back1 = doc.createElement('div');
-        back1.className = 'sm-stack-layer sm-stack-back-1';
-        slotEl.append(back2, back1);
-      }
 
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = 'sm-thumb-btn';
-      btn.setAttribute('aria-label', `${slot.label}，${lead.statusText}`);
+      btn.setAttribute('aria-label', `${lead.name}，${lead.statusText}`);
 
-      const view = slot.kind === 'stack' ? 'stack' : 'thumbnail';
-      if (!renderCustomCard(btn, lead, view, slot.items.length)) {
+      if (!renderCustomCard(btn, lead, 'thumbnail')) {
         const top = doc.createElement('div');
         top.className = 'sm-thumb-top';
         const cat = doc.createElement('span');
         cat.className = 'sm-thumb-cat';
         const dot = doc.createElement('i');
         dot.className = 'sm-dot';
-        cat.append(dot, doc.createTextNode(slot.kind === 'stack' ? slot.label : statusBadgeText(lead.status)));
+        cat.append(dot, doc.createTextNode(statusBadgeText(lead.status)));
         top.append(cat);
 
         const pill = doc.createElement('span');
         pill.className = 'sm-stack-count';
-        pill.textContent =
-          slot.kind === 'stack'
-            ? `${slot.items.length} 项`
-            : lead.badge
-              ? lead.badge
-              : lead.kind === 'ai'
-                ? lead.aiProviderLabel || getAiProviderSpecClient(lead.aiProvider)?.label || lead.aiProvider || 'AI'
-                : lead.kind === 'subscription'
-                  ? '订阅'
-                  : lead.isCustomKind
-                    ? lead.kindLabel || lead.kind
-                    : lead.cycleLabel;
+        pill.textContent = lead.badge || (
+          lead.kind === 'ai'
+            ? lead.aiProviderLabel || getAiProviderSpecClient(lead.aiProvider)?.label || lead.aiProvider || 'AI'
+            : lead.kind === 'subscription'
+              ? '订阅'
+              : lead.isCustomKind
+                ? lead.kindLabel || lead.kind
+                : lead.cycleLabel
+        );
         top.append(pill);
 
         const mid = doc.createElement('div');
         mid.className = 'sm-thumb-mid';
         const name = doc.createElement('span');
         name.className = 'sm-thumb-name';
-        const displayName = slot.kind === 'stack' ? lead.name : slot.label;
-        name.textContent = displayName;
-        name.title = displayName;
+        name.textContent = lead.name;
+        name.title = lead.name;
         const days = doc.createElement('span');
         days.className = 'sm-thumb-days';
         days.textContent = countInfo.compact;
@@ -4641,17 +4636,12 @@ export function createMonitorFrontend() {
       }
       btn.setAttribute('aria-haspopup', 'dialog');
       btn.addEventListener('click', () => {
-        if (slot.kind === 'stack') {
-          consoleFilterStatus = 'all';
-          consoleSearch = '';
-          openConsole({ view: 'list' });
-        } else {
-          openConsole({ view: 'detail', item: lead });
-        }
+        openConsole({ view: 'detail', item: lead });
       });
       slotEl.append(btn);
-      stripEl.append(slotEl);
+      stripListEl.append(slotEl);
 
+      stripObserver?.observe(slotEl);
       if (shouldPlayEntrance && typeof slotEl.animate === 'function') {
         const edgeX = isRight ? 36 : -36;
         const startTilt = isRight ? -28 : 28;
@@ -4676,6 +4666,9 @@ export function createMonitorFrontend() {
         );
       }
     });
+    measureStrip();
+    stripEl.scrollTop = scrollTop;
+    clipStripCards();
     renderedStripSignature = sig;
   }
 
@@ -5217,6 +5210,8 @@ export function createMonitorFrontend() {
 
   function consoleGlyph(doc, name) {
     const paths = {
+      eye: 'M2 12Q12 -4 22 12Q12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+      eyeOff: 'M3 3l18 18M9 5q7-2 13 7l-3 4M6 7l-4 5q6 9 14 6M10 10a3 3 0 0 0 4 4',
       grip: 'M9 5h.1M15 5h.1M9 12h.1M15 12h.1M9 19h.1M15 19h.1',
       search: 'M16 16l5 5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0',
       refresh: 'M20 10a8 8 0 1 0-1 7 M20 4v6h-6',
@@ -5373,17 +5368,7 @@ export function createMonitorFrontend() {
 
     const right = doc.createElement('span');
     right.textContent = `默认提前提醒：${getDefaultRemindDays().join(', ')} 天`;
-    if (consoleView === 'list' && (pendingOrder || backendSummary?.itemOrder?.length)) {
-      const reset = doc.createElement('button');
-      reset.type = 'button';
-      reset.className = 'sm-row-act-btn';
-      reset.disabled = consoleBusy || !!pendingOrder;
-      reset.textContent = pendingOrder ? '正在保存排序…' : '恢复按紧急程度排序';
-      reset.addEventListener('click', () => void saveOrder([]));
-      consoleFootEl.append(left, reset);
-    } else {
-      consoleFootEl.append(left, right);
-    }
+    consoleFootEl.append(left, right);
   }
 
   function matchesStatusFilter(item, filterStatus) {
@@ -5584,33 +5569,30 @@ export function createMonitorFrontend() {
     const handle = row.ownerDocument.createElement('button');
     handle.type = 'button';
     handle.className = 'sm-sort-handle';
-    handle.title = '拖动调整顺序，或按 ↑ ↓ 移动。启用项顺序同步至台前调度';
-    handle.setAttribute('aria-label', `调整「${item.name}」顺序，按上下方向键移动`);
+    handle.title = '拖动调整顺序';
+    handle.setAttribute('aria-label', `拖动调整「${item.name}」顺序`);
     handle.disabled = consoleBusy || !!pendingOrder || !backendSummary;
     handle.append(consoleGlyph(row.ownerDocument, 'grip'));
 
     const groupRows = () => Array.from(row.parentElement.querySelectorAll(
       `.sm-overview-row[data-enabled="${row.dataset.enabled}"]`,
     ));
-    function move(rows, from, to, keyboard = false) {
+    function move(rows, from, to) {
       if (to === from || to < 0 || to >= rows.length) return;
       // Replace only visible positions so filtering never moves hidden items.
-      const visible = rows.map(el => el.dataset.itemId);
+      const items = displayItems(getEvaluated());
+      const current = new Set(items.filter(it => it.enabled === item.enabled).map(it => it.id));
+      const visible = rows.map(el => el.dataset.itemId).filter(id => current.has(id));
+      if (!current.has(item.id)) return;
       const members = new Set(visible);
-      visible.splice(to, 0, ...visible.splice(from, 1));
+      visible.splice(visible.indexOf(item.id), 1);
+      const target = rows.slice(0, to + (to > from ? 1 : 0))
+        .filter(el => el !== row && current.has(el.dataset.itemId)).length;
+      visible.splice(target, 0, item.id);
       let index = 0;
-      const ids = displayItems(getEvaluated()).map(it => members.has(it.id) ? visible[index++] : it.id);
-      void saveOrder(ids, keyboard ? item.id : null);
+      const ids = items.map(it => members.has(it.id) ? visible[index++] : it.id);
+      void saveOrder(ids);
     }
-
-    handle.addEventListener('keydown', event => {
-      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-      event.preventDefault();
-      if (cancelDrag) return;
-      const rows = groupRows();
-      const from = rows.indexOf(row);
-      move(rows, from, from + (event.key === 'ArrowUp' ? -1 : 1), true);
-    });
 
     handle.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !event.isPrimary || cancelDrag || handle.disabled) return;
@@ -5668,6 +5650,7 @@ export function createMonitorFrontend() {
         if (e.pointerId !== event.pointerId) return;
         cancel();
         move(rows, from, to);
+        if (!pendingOrder) renderConsole({ preserveEditor: true });
       }
       cancelDrag = cancel;
       handle.addEventListener('pointermove', drag);
@@ -5803,7 +5786,20 @@ export function createMonitorFrontend() {
       openConsole({ view: 'editor', item });
     });
 
-    actions.append(switchBtn, editBtn);
+    const visible = item.showOnStage !== false;
+    const stageBtn = doc.createElement('button');
+    stageBtn.type = 'button';
+    stageBtn.className = 'sm-stage-toggle';
+    stageBtn.disabled = consoleBusy || !backendSummary;
+    stageBtn.setAttribute('aria-pressed', String(visible));
+    stageBtn.setAttribute('aria-label', `在台前调度显示「${item.name}」`);
+    stageBtn.title = visible ? '从台前调度隐藏，不影响监控和提醒' : '在台前调度显示（启用后生效）';
+    stageBtn.append(consoleGlyph(doc, visible ? 'eye' : 'eyeOff'));
+    stageBtn.addEventListener('click', () => {
+      const message = visible ? '已从台前调度隐藏' : item.enabled ? '已在台前调度显示' : '启用后将在台前调度显示';
+      void updateItemFlag(item, 'items/stage', { showOnStage: !visible }, message);
+    });
+    actions.append(stageBtn, switchBtn, editBtn);
     row.append(buildSortHandle(row, item), hitBtn, actions);
     return row;
   }
@@ -7023,6 +7019,8 @@ export function createMonitorFrontend() {
 
   function renderConsole({ preserveEditor = false, resetScroll = false } = {}) {
     if (!consoleBackdropEl || !consoleOpen) return;
+    // A background refresh must not replace the row holding pointer capture.
+    if (cancelDrag && consoleView === 'list' && !resetScroll) return;
     cancelDrag?.();
     clearCards('console');
     if (consoleView !== 'editor') clearCards('editor');
@@ -7055,9 +7053,8 @@ export function createMonitorFrontend() {
 
   function render() {
     if (!rootEl) return;
-    const display = getDisplay();
     const evaluated = getEvaluated();
-    const slots = buildStageSlots(displayItems(evaluated), display);
+    const stageItems = displayItems(evaluated).filter(item => item.enabled && item.showOnStage !== false);
 
     const leadStatus = evaluated.items.find(it => it.enabled)?.status || 'normal';
     if (grabberDotEl) {
@@ -7065,7 +7062,7 @@ export function createMonitorFrontend() {
     }
 
     renderLauncher(evaluated);
-    renderStrip(slots, evaluated);
+    renderStrip(stageItems, evaluated);
     if (consoleOpen) {
       renderConsole({ preserveEditor: true });
     }
@@ -7134,6 +7131,10 @@ export function createMonitorFrontend() {
 
       stripEl = doc.createElement('aside');
       stripEl.className = 'sm-strip';
+      stripListEl = doc.createElement('div');
+      stripListEl.className = 'sm-strip-list';
+      stripEl.append(stripListEl);
+      if (doc.defaultView.ResizeObserver) stripObserver = new doc.defaultView.ResizeObserver(measureStrip);
       stripEl.setAttribute('aria-label', '到期监控台前调度列表');
 
       dockEl.append(launcherSlotEl, stripEl);
@@ -7210,6 +7211,7 @@ export function createMonitorFrontend() {
           schedulePeekHide();
         }
       });
+      stripEl.addEventListener('scroll', clipStripCards, { passive: true });
       stripEl.addEventListener('pointerenter', onPointerEnter);
       stripEl.addEventListener('pointerleave', onPointerLeave);
       stripEl.addEventListener('focusin', () => {
@@ -7239,7 +7241,6 @@ export function createMonitorFrontend() {
       };
       const onKeyDown = event => {
         if (event.key !== 'Escape') return;
-        if (cancelDrag) return cancelDrag();
         if (consoleOpen) {
           if (consoleView === 'editor') {
             exitEditorView();
@@ -7260,6 +7261,7 @@ export function createMonitorFrontend() {
       };
       const onResize = () => {
         syncVisibilityAttributes();
+        measureStrip();
       };
 
       doc.addEventListener('pointerdown', onDocPointerDown);
@@ -7347,6 +7349,9 @@ export function createMonitorFrontend() {
       launcherEl = null;
       launcherDotEl = null;
       launcherBadgeEl = null;
+      stripObserver?.disconnect();
+      stripObserver = null;
+      stripListEl = null;
       stripEl = null;
       consoleBackdropEl = null;
       consoleDialogEl = null;

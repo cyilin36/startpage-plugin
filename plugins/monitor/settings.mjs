@@ -77,7 +77,8 @@ export const settingsSchema = {
         {
           key: 'display.maxSlots',
           type: 'number',
-          label: '最大侧边槽位数',
+          label: '单屏最多显示卡片数',
+          description: '超出后可在卡片区上下滚动。屏幕较矮时，实际显示数量会自动减少。',
           min: 2,
           max: 8,
           step: 1,
@@ -262,7 +263,7 @@ export const settingsSchema = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.7.1-beta1',
+  version: '1.7.0-rc3',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],

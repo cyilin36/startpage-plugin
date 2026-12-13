@@ -270,6 +270,13 @@ function normalizeExternalItemsStore(rawExternalItems) {
   return out;
 }
 
+function removeStagePreferences(storage, matches) {
+  const before = storage.itemOrder.length + storage.hiddenStageIds.length;
+  storage.itemOrder = storage.itemOrder.filter(id => !matches(id));
+  storage.hiddenStageIds = storage.hiddenStageIds.filter(id => !matches(id));
+  return before !== storage.itemOrder.length + storage.hiddenStageIds.length;
+}
+
 function normalizeStorage(rawDoc) {
   const raw = isObject(rawDoc?.data) ? rawDoc.data : isObject(rawDoc) ? rawDoc : {};
   const items = Array.isArray(raw.items)
@@ -277,6 +284,7 @@ function normalizeStorage(rawDoc) {
     : [];
   return {
     itemsInitialized: raw.itemsInitialized === true,
+    hiddenStageIds: Array.isArray(raw.hiddenStageIds) ? raw.hiddenStageIds.filter(id => typeof id === 'string') : [],
     itemOrder: Array.isArray(raw.itemOrder) ? raw.itemOrder.filter(id => typeof id === 'string') : [],
     items,
     externalItems: normalizeExternalItemsStore(raw.externalItems),
@@ -882,9 +890,11 @@ export function createMonitorBackend(dependencies = {}) {
         function buildSummaryPayload(config, evaluated, storage, externalSources = []) {
           const channelInfo = readNotifyChannelInfo();
           const defaultProfile = resolveDefaultProfile(config, storage);
+          const hidden = new Set(storage.hiddenStageIds);
           return {
             ok: true,
             ...evaluated,
+            items: evaluated.items.map(item => ({ ...item, showOnStage: !hidden.has(item.id) })),
             itemOrder: storage.itemOrder,
             display: config.display,
             subscription: {
@@ -2221,12 +2231,8 @@ export function createMonitorBackend(dependencies = {}) {
           };
         }
 
-        async function handleReorderItems(payload) {
+        async function updateStageSettings(update) {
           if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
-          const ids = payload?.ids;
-          if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string') || new Set(ids).size !== ids.length) {
-            return { status: 400, body: { ok: false, error: '监控项排序参数无效。' } };
-          }
           let storage;
           try {
             storage = await readStorage({ strict: true });
@@ -2235,12 +2241,8 @@ export function createMonitorBackend(dependencies = {}) {
           }
           const config = readMonitorConfig(getSavedConfig());
           const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
-          const current = new Set(evaluated.items.map(item => item.id));
-          // An empty order restores urgency sorting. Otherwise require all IDs, including external items.
-          if (ids.length && (ids.length !== current.size || ids.some(id => !current.has(id)))) {
-            return { status: 409, body: { ok: false, error: '监控项已变化，请刷新后重新排序。' } };
-          }
-          storage.itemOrder = ids;
+          const error = update(storage, new Set(evaluated.items.map(item => item.id)));
+          if (error) return error;
           try {
             await writeStorageOrThrow(storage);
           } catch (error) {
@@ -2252,6 +2254,33 @@ export function createMonitorBackend(dependencies = {}) {
           };
         }
 
+        function handleReorderItems(payload) {
+          const ids = payload?.ids;
+          if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string') || new Set(ids).size !== ids.length) {
+            return { status: 400, body: { ok: false, error: '监控项排序参数无效。' } };
+          }
+          return updateStageSettings((storage, current) => {
+            if (ids.length !== current.size || ids.some(id => !current.has(id))) {
+              return { status: 409, body: { ok: false, error: '监控项已变化，请刷新后重新排序。' } };
+            }
+            storage.itemOrder = ids;
+          });
+        }
+
+        function handleStageVisibility(payload) {
+          const { id, showOnStage } = payload ?? {};
+          if (typeof id !== 'string' || !id.trim() || typeof showOnStage !== 'boolean') {
+            return { status: 400, body: { ok: false, error: '请指定监控项和台前调度显示状态。' } };
+          }
+          return updateStageSettings((storage, current) => {
+            if (!current.has(id)) return { status: 404, body: { ok: false, error: '未找到对应的监控项。' } };
+            const hidden = new Set(storage.hiddenStageIds);
+            if (showOnStage) hidden.delete(id);
+            else hidden.add(id);
+            storage.hiddenStageIds = [...hidden];
+          });
+        }
+
         async function handleDeleteItem(payload) {
           if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
           if (!isObject(payload) || typeof payload.id !== 'string' || !payload.id.trim()) {
@@ -2259,7 +2288,7 @@ export function createMonitorBackend(dependencies = {}) {
           }
           const targetId = payload.id.trim();
           const storage = await readStorage();
-          storage.itemOrder = storage.itemOrder.filter(id => id !== targetId);
+          removeStagePreferences(storage, id => id === targetId);
 
           if (isExternalItemId(targetId)) {
             const { mergedItems } = collectExternalItemsAndSources(storage);
@@ -2634,6 +2663,20 @@ export function createMonitorBackend(dependencies = {}) {
         );
 
         unregister.push(
+          ctx.route('POST', 'items/stage', async (req, res) => {
+            let payload;
+            try {
+              payload = await readPayload(req, { allowEmpty: false });
+            } catch {
+              reply(res, 400, { ok: false, error: '请求参数无效。' });
+              return;
+            }
+            const outcome = await enqueue(() => handleStageVisibility(payload));
+            reply(res, outcome.status, outcome.body);
+          }),
+        );
+
+        unregister.push(
           ctx.route('POST', 'items/reorder', async (req, res) => {
             let payload;
             try {
@@ -2922,8 +2965,11 @@ export function createMonitorBackend(dependencies = {}) {
               skipped,
             };
 
-            const needsStorageOrCheck =
-              typeof envelope.persist === 'boolean' || Boolean(prevEntry?.persist) || envelope.triggerCheck === true;
+            // Only a complete replacement can establish that an item was removed.
+            const replaced = !skipped.length && prevEntry &&
+              Array.from(prevEntry.itemsMap.keys()).some(id => !itemsMap.has(id));
+            const needsStorageOrCheck = replaced || typeof envelope.persist === 'boolean' ||
+              Boolean(prevEntry?.persist) || envelope.triggerCheck === true;
             if (!needsStorageOrCheck) {
               safeRespond(envelope, responsePayload);
               return;
@@ -2932,7 +2978,10 @@ export function createMonitorBackend(dependencies = {}) {
             void enqueue(async () => {
               if (!active) return;
               const storage = await readStorage();
-              let storageChanged = false;
+              const prefix = `${EXTERNAL_ID_PREFIX}${source.id}:`;
+              let storageChanged = !skipped.length && removeStagePreferences(
+                storage, id => id.startsWith(prefix) && !itemsMap.has(id),
+              );
               if (persist) {
                 if (itemsMap.size > 0) {
                   storage.externalItems[source.id] = {
@@ -3128,6 +3177,10 @@ export function createMonitorBackend(dependencies = {}) {
             void enqueue(async () => {
               if (!active) return;
               const storage = await readStorage();
+              const prefix = `${EXTERNAL_ID_PREFIX}${source.id}:`;
+              const preferencesChanged = removeStagePreferences(
+                storage, id => removeAll ? id.startsWith(prefix) : targetIds.has(id),
+              );
               let changed = false;
               const bucket = storage.externalItems?.[source.id];
               if (bucket) {
@@ -3170,7 +3223,7 @@ export function createMonitorBackend(dependencies = {}) {
                   }
                 }
               }
-              if (changed) {
+              if (changed || preferencesChanged) {
                 await writeStorage(storage);
               }
             }).then(
