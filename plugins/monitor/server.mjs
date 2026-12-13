@@ -4,6 +4,7 @@ import {
   EXTERNAL_ID_PREFIX,
   MAX_ITEMS_PER_SOURCE,
   MAX_TOTAL_EXTERNAL_ITEMS,
+  MONITOR_ENABLED_CHANNEL,
   MONITOR_READY_CHANNEL,
   MONITOR_REPORT_CHANNEL,
   MONITOR_SOURCES_CHANNEL,
@@ -48,6 +49,7 @@ export const NOTIFY_STATUS_CHANNEL = 'startpage.ext-notify.status';
 export {
   MONITOR_REPORT_CHANNEL,
   MONITOR_SOURCES_CHANNEL,
+  MONITOR_ENABLED_CHANNEL,
   MONITOR_READY_CHANNEL,
   MONITOR_AI_PROVIDERS_CHANNEL,
 };
@@ -594,6 +596,7 @@ export function createMonitorBackend(dependencies = {}) {
         const pushedSources = new Map();
         const sourceLastAutoSyncMs = new Map();
         const reportChannel = channel(MONITOR_REPORT_CHANNEL);
+        let externalState;
 
         function clearPushedSource(sourceId) {
           const entry = pushedSources.get(sourceId);
@@ -636,16 +639,26 @@ export function createMonitorBackend(dependencies = {}) {
           };
         }
 
-        function collectExternalItemsAndSources(storage) {
+        function enabledLookup(storage, sourceId) {
+          return (externalId, defaultEnabled = true) =>
+            storage.externalOverrides[makeExternalItemId(sourceId, externalId)]?.enabled ?? defaultEnabled;
+        }
+
+        function publishEnabled(item, enabled) {
+          if (item.enabled === enabled) return;
+          const { sourceId, externalId } = item.external;
+          channel(MONITOR_ENABLED_CHANNEL).publish({ version: 1, sourceId, externalId, enabled });
+        }
+
+        function collectExternalItemsAndSources(storage, liveAdapters = queryExternalSources(), sourceIds) {
           const nowIso = new Date(now()).toISOString();
           const bySource = new Map();
-          const liveAdapters = queryExternalSources();
-
           for (const adapter of liveAdapters) {
             const srcId = adapter.source.id;
+            if (sourceIds && !sourceIds.has(srcId)) continue;
             let rawList = [];
             try {
-              const fetched = adapter.getItems();
+              const fetched = adapter.getItems({ isEnabled: enabledLookup(storage, srcId) });
               if (Array.isArray(fetched)) rawList = fetched;
             } catch {
               rawList = [];
@@ -676,6 +689,7 @@ export function createMonitorBackend(dependencies = {}) {
           }
 
           for (const [srcId, pushed] of [...pushedSources.entries()]) {
+            if (sourceIds && !sourceIds.has(srcId)) continue;
             if (pushed.signal?.aborted) {
               clearPushedSource(srcId);
               continue;
@@ -726,6 +740,7 @@ export function createMonitorBackend(dependencies = {}) {
           }
 
           for (const [srcId, bucket] of Object.entries(storage.externalItems || {})) {
+            if (sourceIds && !sourceIds.has(srcId)) continue;
             if (bySource.has(srcId)) continue;
             const itemsMap = new Map();
             for (const rawItem of bucket.items || []) {
@@ -796,7 +811,7 @@ export function createMonitorBackend(dependencies = {}) {
         async function writeStorage(data) {
           if (!currentCtx.storage || typeof currentCtx.storage.write !== 'function') return;
           try {
-            await currentCtx.storage.write(data);
+            await writeStorageOrThrow(data);
           } catch (error) {
             currentCtx.log?.('保存监控状态失败', error);
           }
@@ -809,6 +824,7 @@ export function createMonitorBackend(dependencies = {}) {
             throw err;
           }
           await currentCtx.storage.write(data);
+          externalState = { items: [], externalOverrides: data.externalOverrides, externalItems: data.externalItems };
         }
 
         async function readStorage({ migrateLegacy = true } = {}) {
@@ -921,11 +937,7 @@ export function createMonitorBackend(dependencies = {}) {
           for (let i = 0; i < storage.items.length; i++) {
             const item = storage.items[i];
             if (item.kind !== 'subscription' || !item.subscriptionUrl) continue;
-            if (idFilter) {
-              if (!idFilter.has(item.id)) continue;
-            } else if (!item.enabled) {
-              continue;
-            }
+            if (!item.enabled || (idFilter && !idFilter.has(item.id))) continue;
             if (!force) {
               const lastMs = item.subscription?.lastSyncAt ? Date.parse(item.subscription.lastSyncAt) : Number.NaN;
               if (Number.isFinite(lastMs) && nowMs - lastMs < intervalMs) {
@@ -1021,11 +1033,7 @@ export function createMonitorBackend(dependencies = {}) {
           for (let i = 0; i < storage.items.length; i++) {
             const item = storage.items[i];
             if (item.kind !== 'ai' || !item.aiProvider || !item.aiApiKey) continue;
-            if (idFilter) {
-              if (!idFilter.has(item.id)) continue;
-            } else if (!item.enabled) {
-              continue;
-            }
+            if (!item.enabled || (idFilter && !idFilter.has(item.id))) continue;
             if (!force) {
               const lastMs = item.ai?.lastSyncAt ? Date.parse(item.ai.lastSyncAt) : Number.NaN;
               if (Number.isFinite(lastMs) && nowMs - lastMs < intervalMs - toleranceMs) {
@@ -1175,8 +1183,19 @@ export function createMonitorBackend(dependencies = {}) {
           let changed = false;
           const results = [];
 
+          const sourceIds = new Set(targets.map(target => target.srcId));
+          const { mergedItems } = collectExternalItemsAndSources(storage, liveAdapters, sourceIds);
           for (const { srcId, entry, externalIds } of targets) {
-            for (const extId of externalIds) {
+            const items = mergedItems.filter(it => it.external?.sourceId === srcId);
+            const states = new Map(items.map(it => [it.external.externalId, it.enabled]));
+            const lookup = enabledLookup(storage, srcId);
+            const isEnabled = id => states.get(id) ?? lookup(id);
+            // Keep batch sync for fully enabled sources, including initial discovery.
+            const ids = externalIds[0] === null && items.some(it => !it.enabled)
+              ? items.filter(it => it.enabled).map(it => it.external.externalId)
+              : externalIds;
+            for (const extId of ids) {
+              if (extId !== null && !isEnabled(extId)) continue;
               if (!active || lifecycle.signal.aborted) break;
               const ctrl = new AbortController();
               let timedOut = false;
@@ -1189,7 +1208,7 @@ export function createMonitorBackend(dependencies = {}) {
 
               let res;
               try {
-                res = await entry.sync(extId, { signal: ctrl.signal, nowMs: now() });
+                res = await entry.sync(extId, { signal: ctrl.signal, nowMs: now(), isEnabled });
               } catch (err) {
                 res = {
                   ok: false,
@@ -1984,7 +2003,7 @@ export function createMonitorBackend(dependencies = {}) {
           const tone = report.failed === 0 ? 'success' : 'warn';
           const message =
             report.failed === 0
-              ? `已同步 ${report.synced} 个外部监控来源`
+              ? `已完成 ${report.synced} 次外部同步`
               : `外部监控同步完成：成功 ${report.synced}，失败 ${report.failed}`;
 
           return {
@@ -2022,7 +2041,7 @@ export function createMonitorBackend(dependencies = {}) {
             if (!remindRes.ok) {
               return { status: 400, body: { ok: false, error: remindRes.error } };
             }
-            const enabled = payload.enabled !== false;
+            const enabled = typeof payload.enabled === 'boolean' ? payload.enabled : found.enabled;
             storage.externalOverrides[targetId] = {
               enabled,
               notifyProfiles: notifyRes.value,
@@ -2033,6 +2052,7 @@ export function createMonitorBackend(dependencies = {}) {
             } catch (error) {
               return storageErrorResponse(error);
             }
+            publishEnabled(found, enabled);
             const config = readMonitorConfig(getSavedConfig());
             const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
             const evaluatedItem = evaluated.items.find(it => it.id === targetId) || null;
@@ -2120,7 +2140,7 @@ export function createMonitorBackend(dependencies = {}) {
           let syncNotice = '';
           let syncNoticePrefix = '订阅同步失败';
           if (
-            savedItem.kind === 'subscription' &&
+            savedItem.enabled && savedItem.kind === 'subscription' &&
             savedItem.subscriptionUrl &&
             (subUrlChanged || !savedItem.subscription) &&
             !isObject(payload.subscription)
@@ -2146,7 +2166,7 @@ export function createMonitorBackend(dependencies = {}) {
               syncNotice = fetchRes?.error || '初次同步失败';
             }
           } else if (
-            savedItem.kind === 'ai' &&
+            savedItem.enabled && savedItem.kind === 'ai' &&
             savedItem.aiProvider &&
             savedItem.aiApiKey &&
             (aiKeyOrProviderChanged || !savedItem.ai) &&
@@ -2342,6 +2362,7 @@ export function createMonitorBackend(dependencies = {}) {
             } catch (error) {
               return storageErrorResponse(error);
             }
+            publishEnabled(found, payload.enabled);
             const config = readMonitorConfig(getSavedConfig());
             const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
             return {
@@ -2774,6 +2795,17 @@ export function createMonitorBackend(dependencies = {}) {
             return;
           }
 
+          if (action === 'enabled') {
+            const { mergedItems } = collectExternalItemsAndSources(
+              externalState, queryExternalSources(), new Set([source.id]),
+            );
+            const states = new Map(mergedItems.map(item => [item.external.externalId, item.enabled]));
+            const id = envelope.externalId;
+            const enabled = states.get(id) ?? externalState.externalOverrides[makeExternalItemId(source.id, id)]?.enabled;
+            safeRespond(envelope, { ok: true, sourceId: source.id, states: Object.fromEntries(states), enabled, signal: lifecycle.signal });
+            return;
+          }
+
           const nowIso = new Date(now()).toISOString();
 
           if (action === 'replace') {
@@ -3107,6 +3139,8 @@ export function createMonitorBackend(dependencies = {}) {
           safeRespond(envelope, { ok: false, code: 'invalid-request', error: `不支持的操作类型：${action}` });
         };
 
+        const { externalOverrides, externalItems } = await readStorage();
+        externalState = { items: [], externalOverrides, externalItems };
         reportChannel.subscribe(handleReportEnvelope);
 
         try {
@@ -3120,9 +3154,7 @@ export function createMonitorBackend(dependencies = {}) {
           /* Ignore ready broadcast errors. */
         }
 
-        // Mount-time migration, check & schedule
         scheduleTimer();
-        void enqueue(() => readStorage({ migrateLegacy: true }));
         if (dependencies.autoCheckOnMount !== false) {
           const initialCfg = readMonitorConfig(getSavedConfig());
           void enqueue(() => runCheck({ forceAlerts: initialCfg.notify.enabled }));

@@ -65,7 +65,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.7.0',
+  version: '1.7.1',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -5083,7 +5083,7 @@ export function createMonitorFrontend() {
     const btnClass = small ? 'sm-btn sm-btn-sm' : 'sm-btn';
     const primaryBtnClass = small ? 'sm-btn sm-btn-sm sm-btn-primary' : 'sm-btn sm-btn-primary';
 
-    if (item.external?.canSync) {
+    if (item.enabled && item.external?.canSync) {
       const syncBtn = doc.createElement('button');
       syncBtn.type = 'button';
       syncBtn.className = btnClass;
@@ -5094,7 +5094,7 @@ export function createMonitorFrontend() {
         void syncExternal(item.id);
       });
       btnGroup.append(syncBtn);
-    } else if (item.kind === 'subscription' && item.hasSubscriptionUrl) {
+    } else if (item.enabled && item.kind === 'subscription' && item.hasSubscriptionUrl) {
       const syncBtn = doc.createElement('button');
       syncBtn.type = 'button';
       syncBtn.className = btnClass;
@@ -5105,7 +5105,7 @@ export function createMonitorFrontend() {
         void syncSubscription(item.id);
       });
       btnGroup.append(syncBtn);
-    } else if (item.kind === 'ai' && item.hasAiApiKey) {
+    } else if (item.enabled && item.kind === 'ai' && item.hasAiApiKey) {
       const syncBtn = doc.createElement('button');
       syncBtn.type = 'button';
       syncBtn.className = btnClass;
@@ -7107,7 +7107,7 @@ export function createMonitorFrontend() {
         if (!active) return;
         if (doc.visibilityState && doc.visibilityState !== 'visible') return;
         if (consoleOpen && consoleView === 'editor') return;
-        if ((backendSummary?.counts?.ai || 0) === 0) return;
+        if (!backendSummary?.items.some(item => item.enabled && item.kind === 'ai')) return;
         const intervalMs = Math.max(60_000, Math.min(getAiSyncIntervalMinutes(), 10) * 30_000);
         if (Date.now() - lastSummaryFetchedAt >= intervalMs) {
           void fetchSummary({ silent: true });

@@ -56,6 +56,7 @@
   - **手动到期**：填写名称、到期日期（`YYYY-MM-DD`，支持 `+1月` / `+3月` / `+1年` 快捷推算）、续费周期、费用、提前提醒天数（留空继承全局默认）、**通知渠道**（可点选 1 个或多个渠道，或选「跟随默认」）、续费链接、备注与启用开关。
   - **机场 / 节点订阅**：贴入订阅链接并点击「读取订阅信息」预览并自动预填到期日期/官网链接，可配置流量预警阈值（留空继承全局默认）与自定义请求 `User-Agent`；编辑已有订阅项时会自动回填已保存的订阅链接，支持明文查看、复制与修改。
   - **AI 订阅**：选择平台（DeepSeek / OpenCode Go）、输入 API Key 并点击「读取账号信息」预览实时余额或配额并自动预填名称与控制台链接，可按平台覆盖低余额阈值、配额阈值或告警推送窗口；编辑时会自动回填已保存的 API Key，支持明文查看、复制与修改。
+- 停用后，节点订阅和 AI 订阅不再执行巡检同步、批量同步、单项同步或保存时的自动采集。手动点击「读取订阅信息」「读取账号信息」仍会发起请求。
 - 列表总览与详情：采用紧凑总览列表按「启用中 / 已停用」分组呈现，支持按状态（全部 / 已过期 / 临期·紧急 / 正常 / 已停用）与关键词（支持按渠道名称、订阅域名搜索）检索、行内快速启停开关与直达编辑；点击任意监控项可进入内置详情页查看完整指标并执行同步、顺延下期、跳转续费、启停与删除确认。
 
 > 若未安装 `ext-notify`，首页台前调度卡片、监控台弹窗、订阅同步与一键顺延等功能仍可正常使用；触发推送告警或汇总时会提示未检测到通知插件。
@@ -69,6 +70,7 @@
 外部插件向 `channel('startpage.ext-monitor.report.v1')` 发布消息，支持以下 `action`：
 
 - `status`：查询监控插件当前是否就绪及已注册的外部源、AI 平台列表。
+- `enabled`：传入 `source` 查询该来源的启停状态，可附带 `externalId` 查询单项，见下方示例。
 - `replace`：按 `source` 原子替换该来源的全部监控项（单来源最多 100 项，全局外部项合计最多 500 项）。
 - `upsert`：按 `source` 增量新增或更新单条（`item`）或多条（`items`）监控项。
 - `remove`：按 `ids`（或 `all: true`）移除指定来源的监控项。
@@ -80,7 +82,7 @@
 - `persist`: 布尔值，设为 `true` 时将上报项快照持久化至 `ext-monitor` 存储；来源插件未挂载时仍可在界面展示为「离线缓存」并允许用户手动删除。
 - `triggerCheck`: 布尔值，设为 `true` 时在上报完成后立刻触发一次巡检与告警推送。
 - `signal`: 可选 `AbortSignal`（通常传入插件自身的生命周期信号），信号中止时自动卸载内存中的上报项。
-- `sync`: 可选 `(externalId, { signal, nowMs }) => Promise<void | { ok?: boolean, items?: object[], error?: string }>` 回调，支持用户在卡片/监控台点击「立即同步」触发刷新。
+- `sync`: 可选 `(externalId, { signal, nowMs, isEnabled }) => Promise<void | { ok?: boolean, items?: object[], error?: string }>` 回调，支持用户在卡片/监控台点击「立即同步」触发刷新。
 - `syncIntervalMinutes`: 可选正整数（1–1440），配合后台巡检周期自动触发 `sync()`。
 - `respond`: 可选回调 `(result) => void`。
 
@@ -130,6 +132,39 @@ reportCh.publish({
 也支持直接上报已有种类，且不要求提供原始敏感凭据：
 - `kind: 'subscription'`：`subscriptionUrl` 可省略，直接上报 `subscription: { upload, download, used, total, remaining, expireTimestamp, neverExpires, lastSyncAt, lastSyncOk }` 即可参与流量进度展示与阈值告警。
 - `kind: 'ai'`：`aiApiKey` 可省略，`aiProvider` 可使用任意自定义平台标识，直接上报 `ai: { mode: 'balance' | 'quota', totalBalance, currency, windows, ... }` 即可展示余额/配额窗口并触发告警。
+
+#### 查询启停状态与订阅变更
+
+在数据源注册或上报后查询一次。若监控插件后启动或重载，在收到 `startpage.ext-monitor.ready.v1` 后重新查询。返回的 `states` 按来源内的 `externalId` 索引，已合并监控台的设置。传入 `externalId` 时，`enabled` 为单项状态，未知项为 `undefined`。
+
+```js
+const source = 'ext-nas';
+const changes = channel('startpage.ext-monitor.enabled.v1');
+function onChange({ sourceId, externalId, enabled }) {
+  if (sourceId === source) setPolling(externalId, enabled);
+}
+changes.subscribe(onChange);
+lifecycle.signal.addEventListener('abort', () => changes.unsubscribe(onChange));
+
+function loadEnabled() {
+  channel('startpage.ext-monitor.report.v1').publish({
+    version: 1, action: 'enabled', source, externalId: 'home',
+    respond({ states, signal }) {
+      for (const [id, enabled] of Object.entries(states)) setPolling(id, enabled);
+      signal.addEventListener('abort', stopAllPolling, { once: true, signal: lifecycle.signal });
+    },
+  });
+}
+const ready = channel('startpage.ext-monitor.ready.v1');
+ready.subscribe(loadEnabled);
+lifecycle.signal.addEventListener('abort', () => ready.unsubscribe(loadEnabled));
+loadEnabled();
+```
+
+监控台通过列表开关或配置表单修改启停状态后，写入成功且状态发生变化时发布 `{ version: 1, sourceId, externalId, enabled }`。来源插件实现示例中的 `setPolling` 和 `stopAllPolling`，负责启停自己的定时器和正在进行的采集。未接入事件的独立采集任务仍由来源插件控制。
+
+- `getItems({ isEnabled })` 返回包括停用项在内的本地快照。在此回调中用 `isEnabled(externalId, defaultEnabled = true)` 读取用户设置。查询 `enabled` 会读取快照，在 `getItems` 内再次发起该查询会递归。
+- `sync(externalId, { signal, nowMs, isEnabled })` 可调用 `isEnabled(id)` 读取本次同步的状态。全部启用时沿用整源同步（`externalId === null`），有停用项时只对启用项逐个调用。全部停用时跳过同步。来源没有上报任何项目时仍允许整源发现新项目。
 
 ### 2. 拉取式数据源适配器：`startpage.ext-monitor.sources.v1`
 

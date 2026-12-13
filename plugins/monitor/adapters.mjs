@@ -16,6 +16,7 @@ import {
 
 export const MONITOR_REPORT_CHANNEL = 'startpage.ext-monitor.report.v1';
 export const MONITOR_SOURCES_CHANNEL = 'startpage.ext-monitor.sources.v1';
+export const MONITOR_ENABLED_CHANNEL = 'startpage.ext-monitor.enabled.v1';
 export const MONITOR_READY_CHANNEL = 'startpage.ext-monitor.ready.v1';
 export const EXTERNAL_ID_PREFIX = 'ext:';
 export const MAX_ITEMS_PER_SOURCE = 100;
