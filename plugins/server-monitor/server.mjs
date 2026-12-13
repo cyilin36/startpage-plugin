@@ -6,7 +6,7 @@ import { collect, commands } from './collect.mjs';
 export const manifest = {
   id: 'ext-server-monitor',
   name: '服务器监控',
-  version: '1.0.0',
+  version: '1.0.0-beta1',
   identifiers: [],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-monitor', name: '到期监控' }],
@@ -66,7 +66,7 @@ function update(state, sample, error) {
   ];
   state.system = sample.system;
   state.lastSuccess = now;
-  state.history.push([now, ...state.metrics.slice(0, 3).map(m => m.percent)]);
+  state.history.push([now, ...state.metrics.slice(0, 3).map(m => m.percent), rx, tx]);
   if (state.history.length > 60) state.history.shift();
 }
 

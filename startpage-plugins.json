@@ -33,7 +33,7 @@
       "id": "ext-server-monitor",
       "dir": "plugins/server-monitor",
       "name": "服务器监控",
-      "version": "1.0.0",
+      "version": "1.0.0-beta1",
       "description": "通过 SSH 定时采集 Linux、Windows Server 和 macOS 的 CPU、内存、系统盘、网络速率和运行时间，在监控台查看趋势和告警。",
       "tags": ["服务器", "SSH", "监控", "Linux", "Windows", "macOS"],
       "prerequisites": [{ "id": "ext-monitor", "name": "到期监控" }]
