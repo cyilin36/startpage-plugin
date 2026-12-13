@@ -65,7 +65,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.6.1',
+  version: '1.7.0',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -3058,7 +3058,7 @@ export function createMonitorFrontend() {
   let peekTimer = null;
   let renewingId = null;
   let syncingId = null;
-  let refreshing = false;
+  let pendingSummary = null;
   let consoleCloseAnim = null;
   let consoleCloseBackdropAnim = null;
   let consoleCloseTimer = null;
@@ -3674,11 +3674,7 @@ export function createMonitorFrontend() {
     return false;
   }
 
-  async function fetchSummary({ silent = true } = {}) {
-    if (!currentCtx?.backend?.request || refreshing) return;
-    refreshing = true;
-    let updated = false;
-    if (consoleOpen) renderConsole({ preserveEditor: true });
+  async function requestSummary(silent) {
     try {
       const response = await currentCtx.backend.request(
         'summary',
@@ -3686,9 +3682,7 @@ export function createMonitorFrontend() {
       );
       if (!active) return;
       if (response.ok) {
-        const data = await response.json();
-        if (!active) return;
-        updated = applySummaryResponse(data);
+        return await response.json();
       } else if (!silent) {
         currentCtx.toast?.(`刷新状态失败（HTTP ${response.status}）`, 'warn');
       }
@@ -3696,14 +3690,21 @@ export function createMonitorFrontend() {
       if (!silent && active) {
         currentCtx.toast?.('无法连接监控后端服务', 'warn');
       }
-    } finally {
-      refreshing = false;
-      if (active && updated) {
-        render();
-      } else if (active) {
-        if (consoleOpen) renderConsole({ preserveEditor: true });
-      }
     }
+  }
+
+  async function fetchSummary({ silent = true } = {}) {
+    if (!currentCtx?.backend?.request || pendingSummary) return;
+    pendingSummary = requestSummary(silent);
+    if (consoleOpen) {
+      renderConsoleHeader(getEvaluated());
+      syncEditorChannelPicker();
+    }
+    const data = await pendingSummary;
+    pendingSummary = null;
+    if (!active) return;
+    if (applySummaryResponse(data)) render();
+    else if (consoleOpen) renderConsole({ preserveEditor: true });
   }
 
   async function renewItem(item) {
@@ -4364,7 +4365,11 @@ export function createMonitorFrontend() {
       },
     }));
     if (consoleOpen && consoleView === 'editor') {
-      consoleBodyEl.querySelector('.sm-kind-switch')?.replaceWith(buildKindSwitch(consoleDraft));
+      const key = typeKey(consoleDraft) || consoleDraft.kind;
+      const editor = monitorTypes.get(key)?.editor;
+      if (cardScopes.editor && !editor) clearCards('editor');
+      if (editor && !cardScopes.editor) renderConsoleEditorView();
+      else consoleBodyEl.querySelector('.sm-kind-switch')?.replaceWith(buildKindSwitch(consoleDraft));
     }
     renderedStripSignature = null;
     render();
@@ -4420,7 +4425,7 @@ export function createMonitorFrontend() {
       return;
     }
 
-    renderedStripSignature = sig;
+    renderedStripSignature = null;
     clearCards('thumbnail');
     clearCards('stack');
     stripEl.replaceChildren();
@@ -4461,6 +4466,7 @@ export function createMonitorFrontend() {
       });
       slotEl.append(btn);
       stripEl.append(slotEl);
+      renderedStripSignature = sig;
       return;
     }
 
@@ -4609,6 +4615,7 @@ export function createMonitorFrontend() {
         );
       }
     });
+    renderedStripSignature = sig;
   }
 
   function buildAiDetailPanel(doc, item) {
@@ -5247,10 +5254,10 @@ export function createMonitorFrontend() {
     const refreshBtn = doc.createElement('button');
     refreshBtn.type = 'button';
     refreshBtn.className = 'sm-icon-btn';
-    refreshBtn.title = refreshing ? '刷新中' : '刷新';
+    refreshBtn.title = pendingSummary ? '刷新中' : '刷新';
     refreshBtn.setAttribute('aria-label', refreshBtn.title);
     refreshBtn.append(consoleGlyph(doc, 'refresh'));
-    refreshBtn.disabled = refreshing;
+    refreshBtn.disabled = Boolean(pendingSummary);
     refreshBtn.addEventListener('click', () => {
       void fetchSummary({ silent: false });
     });
@@ -5990,8 +5997,8 @@ export function createMonitorFrontend() {
       const reloadBtn = doc.createElement('button');
       reloadBtn.type = 'button';
       reloadBtn.className = 'sm-btn sm-btn-sm';
-      reloadBtn.textContent = refreshing ? '读取中…' : '重新读取';
-      reloadBtn.disabled = refreshing;
+      reloadBtn.textContent = pendingSummary ? '读取中…' : '重新读取';
+      reloadBtn.disabled = Boolean(pendingSummary);
       reloadBtn.addEventListener('click', () => {
         void fetchSummary({ silent: false });
       });
@@ -6066,10 +6073,12 @@ export function createMonitorFrontend() {
     container.className = 'sm-console-form';
     consoleBodyEl.append(container);
     const { signal } = cardScopes.editor = new AbortController();
+    signal.addEventListener('abort', () => container.remove());
     async function done() {
       if (signal.aborted) return;
       exitEditorView();
       renderConsole({ resetScroll: true });
+      if (pendingSummary) await pendingSummary;
       await fetchSummary({ silent: false });
     }
     type.editor({ container, item, signal, done });
