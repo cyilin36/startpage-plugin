@@ -65,7 +65,7 @@ const CYCLES = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.6.1',
+  version: '1.7.0',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -133,16 +133,10 @@ export const manifest = {
             visibleWhen: { key: 'display.enabled', equals: true },
           },
           {
-            key: 'display.defaultExpanded',
-            type: 'boolean',
-            label: '打开首页时默认展开首张台前卡',
-            default: false,
-            visibleWhen: { key: 'display.enabled', equals: true },
-          },
-          {
             key: 'display.maxSlots',
             type: 'number',
-            label: '最大侧边槽位数',
+            label: '单屏最多显示卡片数',
+            description: '超出后可在卡片区上下滚动。屏幕较矮时，实际显示数量会自动减少。',
             min: 2,
             max: 8,
             step: 1,
@@ -841,7 +835,6 @@ function readMonitorConfig(rawConfig) {
         : 'auto',
       consoleTheme: rawDisplay.consoleTheme ?? 'auto',
       autoHide: rawDisplay.autoHide === true,
-      defaultExpanded: rawDisplay.defaultExpanded === true,
       maxSlots: clampInt(rawDisplay.maxSlots, 2, 8, 5),
     },
     subscription: {
@@ -1026,40 +1019,6 @@ function evaluateClientState(config, nowMs = Date.now(), itemsOverride = undefin
   return { today, items, counts };
 }
 
-function buildStageSlots(items, display) {
-  const active = items.filter(item => item.enabled);
-  const maxSlots = display.maxSlots || 5;
-  if (active.length === 0) return [];
-
-  if (active.length <= maxSlots) {
-    return active.map(item => ({
-      id: `item:${item.id}`,
-      kind: 'single',
-      label: item.name,
-      lead: item,
-      items: [item],
-    }));
-  }
-
-  const directCount = Math.max(1, maxSlots - 1);
-  const slots = active.slice(0, directCount).map(item => ({
-    id: `item:${item.id}`,
-    kind: 'single',
-    label: item.name,
-    lead: item,
-    items: [item],
-  }));
-  const rest = active.slice(directCount);
-  slots.push({
-    id: 'group:overflow',
-    kind: 'stack',
-    label: '更多监控',
-    lead: rest[0],
-    items: rest,
-  });
-  return slots;
-}
-
 function statusBadgeText(status) {
   switch (status) {
     case 'expired':
@@ -1219,7 +1178,8 @@ const STAGE_CSS = `
   --sm-border-hover: rgba(255, 255, 255, 0.3);
   --sm-highlight: rgba(255, 255, 255, 0.16);
   --sm-shadow: 0 28px 64px rgba(0, 0, 0, 0.56), 0 6px 20px rgba(0, 0, 0, 0.34);
-  --sm-thumb-shadow: -8px 12px 24px rgba(0, 0, 0, 0.34);
+  --sm-grabber-shadow: -8px 12px 24px rgba(0, 0, 0, 0.34);
+  --sm-thumb-shadow: 0 4px 12px -3px rgba(0, 0, 0, 0.34);
   --sm-hover-halo: 0 0 16px 2px rgba(64, 57, 76, 0.48), -10px 16px 30px rgba(0, 0, 0, 0.44);
   --sm-fg: #ffffff;
   --sm-muted: rgba(255, 255, 255, 0.72);
@@ -1254,7 +1214,8 @@ const STAGE_CSS = `
   --sm-border-hover: rgba(15, 23, 42, 0.22);
   --sm-highlight: rgba(255, 255, 255, 0.8);
   --sm-shadow: 0 18px 46px rgba(15, 23, 42, 0.16), 0 4px 14px rgba(15, 23, 42, 0.08);
-  --sm-thumb-shadow: -8px 14px 28px rgba(15, 23, 42, 0.16);
+  --sm-grabber-shadow: -8px 14px 28px rgba(15, 23, 42, 0.16);
+  --sm-thumb-shadow: 0 4px 12px -3px rgba(15, 23, 42, 0.16);
   --sm-hover-halo: -10px 18px 34px rgba(15, 23, 42, 0.22);
   --sm-fg: #1c1f24;
   --sm-muted: #5a6270;
@@ -1310,7 +1271,7 @@ const STAGE_CSS = `
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: var(--sm-thumb-shadow);
+  box-shadow: var(--sm-grabber-shadow);
   transition: width 0.25s var(--sm-spring), height 0.25s var(--sm-spring), opacity 0.25s ease;
   opacity: 0.88;
   user-select: none;
@@ -1368,7 +1329,6 @@ const STAGE_CSS = `
   position: relative;
   flex: none;
   width: clamp(148px, 12.5vw, 172px);
-  z-index: 4;
   transform-style: preserve-3d;
   pointer-events: auto;
   transition: transform 0.44s var(--sm-spring), opacity 0.34s ease;
@@ -1410,12 +1370,12 @@ const STAGE_CSS = `
 }
 .sm-root[data-dock="left"][data-launcher-collapsed="false"] .sm-launcher-slot:hover,
 .sm-root[data-dock="left"][data-launcher-collapsed="false"] .sm-launcher-slot:focus-within {
-  transform: rotateY(2deg) translate3d(14px, -2px, 28px) scale(1.055);
+  transform: rotateY(2deg) translate3d(14px, -2px, var(--sm-launcher-depth, 28px)) scale(1.055);
   z-index: 5;
 }
 .sm-root[data-dock="right"][data-launcher-collapsed="false"] .sm-launcher-slot:hover,
 .sm-root[data-dock="right"][data-launcher-collapsed="false"] .sm-launcher-slot:focus-within {
-  transform: rotateY(-2deg) translate3d(-14px, -2px, 28px) scale(1.055);
+  transform: rotateY(-2deg) translate3d(-14px, -2px, var(--sm-launcher-depth, 28px)) scale(1.055);
   z-index: 5;
 }
 
@@ -1494,11 +1454,30 @@ const STAGE_CSS = `
 /* Side Thumbnail Strip ("The Cast") */
 .sm-strip {
   position: relative;
+  align-self: stretch;
+  min-height: 0;
+  box-sizing: border-box;
+  /* Allow the tilted card and its shadow to paint outside the list without moving the dock. */
+  --sm-hover-space: 104px;
+  margin: calc(-1 * var(--sm-hover-space));
+  margin-bottom: calc(8px - var(--sm-hover-space));
+  padding: var(--sm-hover-space);
+  scroll-padding: var(--sm-hover-space);
+  pointer-events: none;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  perspective: 840px;
+  perspective-origin: center calc(50% - 20px);
+}
+.sm-strip::-webkit-scrollbar { display: none; }
+.sm-strip-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 11px;
-  padding: 0 0 8px;
   transform-style: preserve-3d;
+  /* The tilted buttons sit behind this plane in 3D. Only the slots should receive clicks. */
   pointer-events: none;
 }
 .sm-strip[hidden] {
@@ -1508,14 +1487,12 @@ const STAGE_CSS = `
 /* Thumbnail Slot */
 .sm-slot {
   position: relative;
-  width: clamp(148px, 12.5vw, 172px);
-  height: 70px;
+  flex: none;
   transform-style: preserve-3d;
   pointer-events: auto;
   transition: transform 0.44s var(--sm-spring), opacity 0.34s ease;
 }
 .sm-slot.is-empty {
-  height: 58px;
   opacity: 0.9;
 }
 .sm-slot.is-empty:hover,
@@ -1546,18 +1523,10 @@ const STAGE_CSS = `
 .sm-slot:hover,
 .sm-slot:focus-within {
   transition-delay: 0ms !important;
+  translate: var(--sm-reveal, none);
 }
-
-.sm-stack-layer {
-  position: absolute;
-  inset: 0;
-  border-radius: 14px;
-  background: var(--sm-surface-back);
-  border: 1px solid var(--sm-border);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  pointer-events: none;
-  transition: transform 0.44s var(--sm-spring), opacity 0.3s ease;
+.sm-slot:not(:hover):not(:focus-within) {
+  clip-path: var(--sm-edge-clip, none);
 }
 
 .sm-root[data-dock="left"] .sm-slot {
@@ -1568,18 +1537,14 @@ const STAGE_CSS = `
   transform-origin: right center;
   transform: rotateY(-18deg) translateZ(0);
 }
-.sm-root[data-dock="left"] .sm-stack-back-1 { transform: translate3d(5px, -5px, -10px); opacity: 0.78; }
-.sm-root[data-dock="left"] .sm-stack-back-2 { transform: translate3d(10px, -10px, -20px); opacity: 0.48; }
-.sm-root[data-dock="right"] .sm-stack-back-1 { transform: translate3d(-5px, -5px, -10px); opacity: 0.78; }
-.sm-root[data-dock="right"] .sm-stack-back-2 { transform: translate3d(-10px, -10px, -20px); opacity: 0.48; }
 
-.sm-root[data-collapsed="false"] .sm-dock:hover .sm-slot:not(:hover):not(:focus-within):not(.is-staged) {
+.sm-root[data-collapsed="false"] .sm-dock:hover .sm-slot:not(:hover):not(:focus-within) {
   opacity: 0.82;
 }
-.sm-root[data-dock="left"][data-collapsed="false"] .sm-dock:hover .sm-slot:not(:hover):not(:focus-within):not(.is-staged) {
+.sm-root[data-dock="left"][data-collapsed="false"] .sm-dock:hover .sm-slot:not(:hover):not(:focus-within) {
   transform: rotateY(22deg) translate3d(-2px, 0, -8px) scale(0.96);
 }
-.sm-root[data-dock="right"][data-collapsed="false"] .sm-dock:hover .sm-slot:not(:hover):not(:focus-within):not(.is-staged) {
+.sm-root[data-dock="right"][data-collapsed="false"] .sm-dock:hover .sm-slot:not(:hover):not(:focus-within) {
   transform: rotateY(-22deg) translate3d(2px, 0, -8px) scale(0.96);
 }
 
@@ -1593,33 +1558,10 @@ const STAGE_CSS = `
   transform: rotateY(-2deg) translate3d(-14px, -2px, 28px) scale(1.055);
   z-index: 5;
 }
-.sm-root[data-dock="left"] .sm-slot:hover .sm-stack-back-1 { transform: translate3d(9px, -8px, -10px) rotate(-1.5deg); }
-.sm-root[data-dock="left"] .sm-slot:hover .sm-stack-back-2 { transform: translate3d(17px, -15px, -20px) rotate(-3deg); }
-.sm-root[data-dock="right"] .sm-slot:hover .sm-stack-back-1 { transform: translate3d(-9px, -8px, -10px) rotate(1.5deg); }
-.sm-root[data-dock="right"] .sm-slot:hover .sm-stack-back-2 { transform: translate3d(-17px, -15px, -20px) rotate(3deg); }
-
-.sm-slot.is-staged {
-  opacity: 0.48;
-}
-.sm-root[data-dock="left"] .sm-slot.is-staged {
-  transform: rotateY(20deg) translate3d(-4px, 0, -14px) scale(0.88);
-}
-.sm-root[data-dock="right"] .sm-slot.is-staged {
-  transform: rotateY(-20deg) translate3d(4px, 0, -14px) scale(0.88);
-}
-.sm-root[data-dock="left"] .sm-slot.is-staged:hover {
-  opacity: 0.92;
-  transform: rotateY(4deg) translate3d(8px, 0, 14px) scale(0.96);
-}
-.sm-root[data-dock="right"] .sm-slot.is-staged:hover {
-  opacity: 0.92;
-  transform: rotateY(-4deg) translate3d(-8px, 0, 14px) scale(0.96);
-}
 
 .sm-thumb-btn {
   position: relative;
   width: 100%;
-  height: 100%;
   border-radius: 14px;
   border: 1px solid var(--sm-border);
   box-shadow: inset 0 1px 0 var(--sm-highlight), var(--sm-thumb-shadow);
@@ -1652,10 +1594,6 @@ const STAGE_CSS = `
   border-color: var(--sm-accent);
   box-shadow: 0 0 0 2px var(--sm-accent), var(--sm-hover-halo);
 }
-.sm-slot.is-staged .sm-thumb-btn {
-  border-color: var(--tone, var(--sm-accent));
-}
-
 .sm-thumb-top {
   display: flex;
   align-items: center;
@@ -1731,66 +1669,6 @@ const STAGE_CSS = `
   transition: width 0.35s var(--sm-spring);
 }
 
-/* Active Stage Container & Card */
-.sm-stage-wrap {
-  box-sizing: border-box;
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  pointer-events: none;
-  z-index: 4;
-}
-.sm-stage-wrap[hidden] { display: none; }
-
-.sm-stage-card {
-  box-sizing: border-box;
-  pointer-events: auto;
-  width: min(440px, 100%);
-  max-height: min(680px, calc(100vh - 48px));
-  max-height: min(680px, calc(100dvh - 48px));
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  border-radius: 20px;
-  border: 1px solid var(--sm-border);
-  background: var(--sm-surface-strong);
-  backdrop-filter: blur(36px) saturate(180%);
-  -webkit-backdrop-filter: blur(36px) saturate(180%);
-  box-shadow: inset 0 1px 0 var(--sm-highlight), var(--sm-shadow);
-  overflow: hidden;
-  will-change: transform, opacity;
-}
-.sm-stage-head {
-  flex: none;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 20px 14px;
-  border-bottom: 1px solid var(--sm-border);
-}
-.sm-stage-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  padding: 14px 20px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.sm-stage-body > * {
-  flex-shrink: 0;
-}
-.sm-stage-title-group {
-  min-width: 0;
-  flex: 1;
-}
 .sm-stage-badges {
   display: flex;
   align-items: center;
@@ -1812,22 +1690,6 @@ const STAGE_CSS = `
 .sm-pill-tone {
   color: var(--tone, var(--sm-accent));
   background: color-mix(in srgb, var(--tone, var(--sm-accent)) 14%, transparent);
-}
-.sm-stage-title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1.25;
-  color: var(--sm-fg);
-  word-break: break-word;
-}
-.sm-stage-tools {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  flex-wrap: wrap;
-  justify-content: flex-end;
 }
 .sm-icon-btn {
   appearance: none;
@@ -1854,39 +1716,6 @@ const STAGE_CSS = `
 .sm-icon-btn:disabled {
   opacity: 0.55;
   cursor: default;
-}
-
-/* Stack Group Switcher */
-.sm-group-tabs {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 2px;
-  scrollbar-width: none;
-}
-.sm-group-tabs::-webkit-scrollbar { display: none; }
-.sm-group-tab {
-  appearance: none;
-  border: 1px solid var(--sm-border);
-  background: transparent;
-  color: var(--sm-muted);
-  border-radius: 10px;
-  padding: 5px 10px;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: all 0.2s var(--sm-spring);
-}
-.sm-group-tab:hover { color: var(--sm-fg); }
-.sm-group-tab.is-current {
-  background: var(--sm-pill-bg);
-  color: var(--sm-fg);
-  border-color: var(--tone, var(--sm-accent));
 }
 
 /* Hero Countdown */
@@ -2242,6 +2071,32 @@ const STAGE_CSS = `
   transition: background 0.18s ease;
 }
 .sm-overview-row:hover { background: var(--sm-pill-bg); }
+.sm-sort-handle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 26px;
+  height: 40px;
+  margin-right: -6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sm-muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.sm-sort-handle .sm-console-glyph { stroke-width: 3.5; }
+.sm-sort-handle:disabled { opacity: 0.35; cursor: default; }
+.sm-sort-handle:enabled:hover, .sm-sort-handle:focus-visible {
+  color: var(--sm-accent);
+  background: var(--sm-pill-bg-hover);
+}
+.sm-sort-handle:active { cursor: grabbing; }
+.sm-overview-row.is-dragging { background: var(--sm-pill-bg-hover); }
+.sm-overview-row[data-drop="before"] { box-shadow: inset 0 2px var(--sm-accent); }
+.sm-overview-row[data-drop="after"] { box-shadow: inset 0 -2px var(--sm-accent); }
 .sm-overview-row[data-status="normal"] { --tone: var(--sm-ok); }
 .sm-overview-icon {
   display: grid;
@@ -2349,6 +2204,21 @@ const STAGE_CSS = `
   gap: 12px;
   flex: none;
 }
+.sm-stage-toggle {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sm-accent);
+  cursor: pointer;
+}
+.sm-stage-toggle[aria-pressed="false"] { color: var(--sm-muted); }
+.sm-stage-toggle:hover { background: var(--sm-pill-bg-hover); }
+.sm-stage-toggle:disabled { opacity: 0.5; cursor: default; }
 .sm-row-switch {
   appearance: none;
   position: relative;
@@ -2414,16 +2284,6 @@ const STAGE_CSS = `
 }
 
 /* Footer Actions */
-.sm-stage-foot {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 12px 20px 16px;
-  border-top: 1px solid var(--sm-border);
-}
 .sm-btn-group {
   display: flex;
   align-items: center;
@@ -2495,11 +2355,6 @@ const STAGE_CSS = `
   color: var(--sm-muted);
   max-width: 340px;
   line-height: 1.5;
-}
-
-.sm-foot-meta {
-  font-size: 11px;
-  color: var(--sm-muted);
 }
 
 /* Monitoring Console Modal */
@@ -3091,13 +2946,6 @@ const STAGE_CSS = `
   .sm-launcher-slot {
     width: 152px;
   }
-  .sm-slot {
-    width: 152px;
-    height: 68px;
-  }
-  .sm-slot.is-empty {
-    height: 54px;
-  }
 }
 
 @media (max-width: 720px) {
@@ -3105,30 +2953,10 @@ const STAGE_CSS = `
   .sm-root[data-dock="right"] .sm-dock { right: 8px; gap: 9px; }
   .sm-launcher-slot { width: 156px; }
   .sm-console-launcher { padding: 8px 10px; font-size: 11.5px; gap: 6px; }
-  .sm-strip { gap: 9px; }
-  .sm-slot { width: 156px; height: 66px; }
-  .sm-slot.is-empty { height: 52px; }
-  .sm-stage-wrap {
-    padding: 16px;
-  }
-  .sm-stage-card {
-    max-height: calc(100vh - 32px);
-    max-height: calc(100dvh - 32px);
-    border-radius: 16px;
-  }
-  .sm-stage-head {
-    padding: 15px 16px 12px;
-  }
-  .sm-stage-body {
-    padding: 12px 16px 15px;
-    gap: 12px;
-  }
-  .sm-stage-foot {
-    padding: 11px 16px 14px;
-  }
+  .sm-strip-list { gap: 9px; }
   .sm-console-backdrop { padding: 6px; }
   .sm-console-dialog { height: 100%; border-radius: 14px; }
-  .sm-console-head { padding: 10px; gap: 4px; }
+  .sm-console-head { padding: 10px calc(var(--sp-settings-fab-size) + 20px) 10px 10px; gap: 4px; }
   .sm-console-title { font-size: 16px; }
   .sm-console-title svg, .sm-console-foot span + span,
   .sm-console-sidebar h3, .sm-filter-pill::before,
@@ -3177,13 +3005,13 @@ const STAGE_CSS = `
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* Instant depth changes can move the button out from under the pointer. */
+  .sm-launcher-slot { --sm-launcher-depth: 0px; }
   .sm-strip,
   .sm-slot,
   .sm-launcher-slot,
-  .sm-stack-layer,
   .sm-grabber,
   .sm-console-launcher,
-  .sm-stage-card,
   .sm-console-backdrop,
   .sm-console-dialog,
   .sm-progress-fill,
@@ -3215,8 +3043,8 @@ export function createMonitorFrontend() {
   let launcherDotEl = null;
   let launcherBadgeEl = null;
   let stripEl = null;
-  let stageWrapEl = null;
-  let stageCardEl = null;
+  let stripListEl = null;
+  let stripObserver = null;
   let consoleBackdropEl = null;
   let consoleDialogEl = null;
   let consoleHeadEl = null;
@@ -3227,16 +3055,14 @@ export function createMonitorFrontend() {
   let backendSummary = null;
   let currentHostTheme = 'light';
   let systemTheme;
-  let stagedSlotId = null;
-  let stagedItemId = null;
   let peekVisible = false;
   let peekPinned = false;
   let peekTimer = null;
   let renewingId = null;
   let syncingId = null;
-  let refreshing = false;
-  let closeAnim = null;
-  let closeTimer = null;
+  let pendingSummary = null;
+  let pendingOrder = null;
+  let cancelDrag = null;
   let consoleCloseAnim = null;
   let consoleCloseBackdropAnim = null;
   let consoleCloseTimer = null;
@@ -3330,24 +3156,6 @@ export function createMonitorFrontend() {
     }
     currentCtx?.toast?.(`复制${label}失败，请手动选中复制`, 'warn');
     return false;
-  }
-
-  function cancelClosing() {
-    if (closeTimer) {
-      clearTimeout(closeTimer);
-      closeTimer = null;
-    }
-    if (closeAnim) {
-      closeAnim.onfinish = null;
-      closeAnim.oncancel = null;
-      try {
-        closeAnim.cancel?.();
-      } catch {
-        /* ignore */
-      }
-      closeAnim = null;
-    }
-    if (stageCardEl) stageCardEl.style.pointerEvents = '';
   }
 
   function cancelConsoleClosing() {
@@ -3506,6 +3314,14 @@ export function createMonitorFrontend() {
     return evaluateClientState(cfg, Date.now(), readLegacyItems(currentCtx?.config));
   }
 
+  // Keep the original urgency order for alerts and the launcher indicator.
+  function displayItems(evaluated) {
+    const ids = pendingOrder ?? evaluated.itemOrder;
+    if (!ids?.length) return evaluated.items;
+    const rank = new Map(ids.map((id, index) => [id, index]));
+    return [...evaluated.items].sort((a, b) => (rank.get(a.id) ?? ids.length) - (rank.get(b.id) ?? ids.length));
+  }
+
   function emptyDraft(item = null) {
     if (item) {
       const rawKind = typeof item.kind === 'string' && item.kind.trim() ? item.kind.trim() : 'manual';
@@ -3643,7 +3459,7 @@ export function createMonitorFrontend() {
     if (!rootEl) return;
     const display = getDisplay();
     const narrow = isNarrowViewport();
-    const stripVisible = display.enabled;
+    const stripVisible = display.enabled && stripListEl?.childElementCount > 0;
     const launcherAutoHide = narrow;
     const stripAutoHide = display.autoHide || narrow;
     const hasCollapsible = launcherAutoHide || (stripVisible && stripAutoHide);
@@ -3652,8 +3468,7 @@ export function createMonitorFrontend() {
       peekVisible = false;
       peekPinned = false;
     }
-    const stageOpen = stagedSlotId !== null && stripVisible && !consoleOpen;
-    const collapsed = hasCollapsible && !peekVisible && !stageOpen;
+    const collapsed = hasCollapsible && !peekVisible;
     const stripCollapsed = stripVisible && stripAutoHide && collapsed;
     const launcherCollapsed = launcherAutoHide && collapsed;
 
@@ -3664,7 +3479,10 @@ export function createMonitorFrontend() {
     rootEl.dataset.collapsed = stripCollapsed ? 'true' : 'false';
     rootEl.dataset.launcherCollapsed = launcherCollapsed ? 'true' : 'false';
     rootEl.dataset.console = consoleOpen ? 'open' : 'closed';
-    if (stripEl) stripEl.hidden = !stripVisible;
+    if (stripEl && stripEl.hidden === stripVisible) {
+      stripEl.hidden = !stripVisible;
+      if (stripVisible) measureStrip();
+    }
     if (sensorEl) sensorEl.hidden = !hasCollapsible;
     if (grabberEl) {
       grabberEl.setAttribute('aria-expanded', String(!collapsed));
@@ -3677,7 +3495,6 @@ export function createMonitorFrontend() {
           : '呼出到期监控卡片',
       );
     }
-    if (stageWrapEl) stageWrapEl.hidden = !stageOpen;
     if (consoleBackdropEl) consoleBackdropEl.hidden = !consoleOpen;
     if (launcherEl) {
       launcherEl.classList.toggle('is-open', consoleOpen);
@@ -3694,13 +3511,6 @@ export function createMonitorFrontend() {
       if (!active || !currentCtx || !rootEl) return;
       if (consoleBackdropEl && !consoleBackdropEl.hidden && consoleDialogEl) {
         const r = consoleDialogEl.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) {
-          currentCtx.reportWorkArea({ x: r.left, y: r.top, width: r.width, height: r.height });
-          return;
-        }
-      }
-      if (stageWrapEl && !stageWrapEl.hidden && stageCardEl) {
-        const r = stageCardEl.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
           currentCtx.reportWorkArea({ x: r.left, y: r.top, width: r.width, height: r.height });
           return;
@@ -3729,95 +3539,6 @@ export function createMonitorFrontend() {
       }
       currentCtx.reportWorkArea(null);
     });
-  }
-
-  function getSlotRect(slotId) {
-    if (!stripEl || !slotId) return null;
-    for (const child of stripEl.children || []) {
-      if (child?.dataset?.slotId === slotId && typeof child.getBoundingClientRect === 'function') {
-        const rect = child.getBoundingClientRect();
-        if (rect && rect.width > 0 && rect.height > 0) return rect;
-      }
-    }
-    return null;
-  }
-
-  function animateStageContentShift() {
-    if (!stageCardEl || prefersReducedMotion(rootEl?.ownerDocument)) return;
-    if (typeof stageCardEl.animate !== 'function') return;
-    stageCardEl.animate(
-      [
-        { opacity: 0.78, transform: 'translate3d(0, 6px, 0) scale(0.985)' },
-        { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
-      ],
-      {
-        duration: 200,
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-      },
-    );
-  }
-
-  function closeStage({ immediate = false } = {}) {
-    if (stagedSlotId === null) return;
-    if (immediate || !stageCardEl || prefersReducedMotion(rootEl?.ownerDocument) || typeof stageCardEl.animate !== 'function') {
-      cancelClosing();
-      clearPeekTimer();
-      peekPinned = false;
-      peekVisible = false;
-      stagedSlotId = null;
-      stagedItemId = null;
-      render();
-      return;
-    }
-    if (closeAnim || closeTimer) return;
-    const finishClose = () => {
-      cancelClosing();
-      if (!active) return;
-      clearPeekTimer();
-      peekPinned = false;
-      peekVisible = false;
-      stagedSlotId = null;
-      stagedItemId = null;
-      render();
-    };
-
-    stageCardEl.style.pointerEvents = 'none';
-    const isRight = getDisplay().dockSide === 'right';
-    const dockSign = isRight ? 1 : -1;
-    const cardRect = stageCardEl.getBoundingClientRect();
-    const targetRect = getSlotRect(stagedSlotId);
-
-    let dx = dockSign * 72;
-    let dy = 6;
-    let sx = 0.82;
-    let sy = 0.82;
-    const tilt = isRight ? -18 : 18;
-
-    if (
-      cardRect &&
-      cardRect.width > 0 &&
-      cardRect.height > 0 &&
-      targetRect &&
-      targetRect.width > 0 &&
-      targetRect.height > 0
-    ) {
-      dx = targetRect.left + targetRect.width / 2 - (cardRect.left + cardRect.width / 2);
-      dy = targetRect.top + targetRect.height / 2 - (cardRect.top + cardRect.height / 2);
-      sx = clamp(targetRect.width / cardRect.width, 0.24, 0.85);
-      sy = clamp(targetRect.height / cardRect.height, 0.14, 0.85);
-    }
-
-    const anim = stageCardEl.animate(
-      [
-        { opacity: 1, transform: 'perspective(1000px) translate3d(0, 0, 0) scale(1, 1) rotateY(0deg)' },
-        { opacity: 0, transform: `perspective(1000px) translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy}) rotateY(${tilt}deg)` },
-      ],
-      { duration: 300, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' },
-    );
-    closeAnim = anim;
-    anim.onfinish = finishClose;
-    anim.oncancel = finishClose;
-    closeTimer = setTimeout(finishClose, 340);
   }
 
   function resetConsoleScroll() {
@@ -3849,9 +3570,6 @@ export function createMonitorFrontend() {
     clearPeekTimer();
     peekPinned = false;
     peekVisible = false;
-    if (stagedSlotId !== null) {
-      closeStage({ immediate: true });
-    }
     clearConfirmDelete();
     consoleError = '';
     consoleParsePreview = null;
@@ -3906,6 +3624,7 @@ export function createMonitorFrontend() {
   }
 
   function closeConsole() {
+    cancelDrag?.();
     if (!consoleOpen) return;
     const finishConsoleClose = () => {
       cancelConsoleClosing();
@@ -3919,6 +3638,8 @@ export function createMonitorFrontend() {
       consoleDraft = null;
       consoleError = '';
       consoleParsePreview = null;
+      clearCards('console');
+      clearCards('editor');
       resetConsoleScroll();
       if (consoleBodyEl) delete consoleBodyEl.dataset.view;
       render();
@@ -3969,11 +3690,7 @@ export function createMonitorFrontend() {
     return false;
   }
 
-  async function fetchSummary({ silent = true } = {}) {
-    if (!currentCtx?.backend?.request || refreshing) return;
-    refreshing = true;
-    renderStageOnlyIfOpen();
-    if (consoleOpen) renderConsole({ preserveEditor: true });
+  async function requestSummary(silent) {
     try {
       const response = await currentCtx.backend.request(
         'summary',
@@ -3981,11 +3698,7 @@ export function createMonitorFrontend() {
       );
       if (!active) return;
       if (response.ok) {
-        const data = await response.json();
-        if (!active) return;
-        if (applySummaryResponse(data)) {
-          render();
-        }
+        return await response.json();
       } else if (!silent) {
         currentCtx.toast?.(`刷新状态失败（HTTP ${response.status}）`, 'warn');
       }
@@ -3993,11 +3706,49 @@ export function createMonitorFrontend() {
       if (!silent && active) {
         currentCtx.toast?.('无法连接监控后端服务', 'warn');
       }
+    }
+  }
+
+  async function fetchSummary({ silent = true } = {}) {
+    if (!currentCtx?.backend?.request || pendingSummary) return;
+    const previous = backendSummary;
+    pendingSummary = requestSummary(silent);
+    if (consoleOpen) {
+      renderConsoleHeader(getEvaluated());
+      syncEditorChannelPicker();
+    }
+    const data = await pendingSummary;
+    pendingSummary = null;
+    if (!active) return;
+    // A mutation may already have returned a newer summary while this request was in flight.
+    if (backendSummary === previous && applySummaryResponse(data)) render();
+    else if (consoleOpen) renderConsole({ preserveEditor: true });
+  }
+
+  async function saveOrder(ids) {
+    if (pendingOrder || consoleBusy || !currentCtx?.backend?.request) return;
+    pendingOrder = ids;
+    const signal = abortController.signal;
+    render();
+    try {
+      const response = await currentCtx.backend.request('items/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ ids }),
+        signal,
+      });
+      const data = await response.json().catch(() => null);
+      if (signal.aborted) return;
+      if (!response.ok || !applySummaryResponse(data?.summary)) {
+        if (response.status === 409) void fetchSummary();
+        throw new Error(data?.error || '保存监控项排序失败');
+      }
+    } catch (error) {
+      if (!signal.aborted) currentCtx.toast?.(error.message || '保存监控项排序失败', 'error');
     } finally {
-      refreshing = false;
-      if (active) {
-        renderStageOnlyIfOpen();
-        if (consoleOpen) renderConsole({ preserveEditor: true });
+      if (!signal.aborted) {
+        pendingOrder = null;
+        render();
       }
     }
   }
@@ -4005,7 +3756,6 @@ export function createMonitorFrontend() {
   async function renewItem(item) {
     if (!currentCtx?.backend?.request || renewingId) return;
     renewingId = item.id;
-    renderStageOnlyIfOpen();
     if (consoleOpen) renderConsole({ preserveEditor: true });
     try {
       const response = await currentCtx.backend.request('renew', {
@@ -4036,7 +3786,6 @@ export function createMonitorFrontend() {
     } finally {
       renewingId = null;
       if (active) {
-        renderStageOnlyIfOpen();
         if (consoleOpen) renderConsole({ preserveEditor: true });
       }
     }
@@ -4115,10 +3864,6 @@ export function createMonitorFrontend() {
         return;
       }
       if (data.summary) applySummaryResponse(data.summary);
-      if (stagedItemId === id) {
-        stagedItemId = null;
-        stagedSlotId = null;
-      }
       consoleBusy = false;
       consoleView = 'list';
       consoleDetailId = null;
@@ -4140,7 +3885,11 @@ export function createMonitorFrontend() {
     }
   }
 
-  async function toggleItemEnabled(item) {
+  function toggleItemEnabled(item) {
+    return updateItemFlag(item, 'items/toggle', { enabled: !item.enabled });
+  }
+
+  async function updateItemFlag(item, route, flag, message) {
     if (consoleBusy || !item?.id) return;
     if (!currentCtx?.backend?.request) {
       currentCtx?.toast?.('当前环境未连接监控后端服务', 'error');
@@ -4149,10 +3898,10 @@ export function createMonitorFrontend() {
     consoleBusy = true;
     renderConsole({ preserveEditor: true });
     try {
-      const response = await currentCtx.backend.request('items/toggle', {
+      const response = await currentCtx.backend.request(route, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ id: item.id, enabled: !item.enabled }),
+        body: JSON.stringify({ id: item.id, ...flag }),
         ...(abortController ? { signal: abortController.signal } : {}),
       });
       if (!active) return;
@@ -4165,7 +3914,7 @@ export function createMonitorFrontend() {
       }
       if (data.summary) applySummaryResponse(data.summary);
       consoleBusy = false;
-      currentCtx.toast?.(data.message || '状态已更新', 'success');
+      currentCtx.toast?.(data.message || message || '状态已更新', 'success');
       render();
     } catch (error) {
       if (!active) return;
@@ -4183,7 +3932,6 @@ export function createMonitorFrontend() {
     }
     if (id) syncingId = id;
     else consoleSyncBusy = true;
-    renderStageOnlyIfOpen();
     if (consoleOpen) renderConsole({ preserveEditor: true });
 
     try {
@@ -4209,7 +3957,6 @@ export function createMonitorFrontend() {
       if (id) syncingId = null;
       else consoleSyncBusy = false;
       if (active) {
-        renderStageOnlyIfOpen();
         if (consoleOpen) renderConsole({ preserveEditor: true });
       }
     }
@@ -4311,7 +4058,6 @@ export function createMonitorFrontend() {
     }
     if (id) syncingId = id;
     else consoleAiSyncBusy = true;
-    renderStageOnlyIfOpen();
     if (consoleOpen) renderConsole({ preserveEditor: true });
 
     try {
@@ -4337,7 +4083,6 @@ export function createMonitorFrontend() {
       if (id) syncingId = null;
       else consoleAiSyncBusy = false;
       if (active) {
-        renderStageOnlyIfOpen();
         if (consoleOpen) renderConsole({ preserveEditor: true });
       }
     }
@@ -4351,7 +4096,6 @@ export function createMonitorFrontend() {
     }
     if (id) syncingId = id;
     else consoleExtSyncBusy = true;
-    renderStageOnlyIfOpen();
     if (consoleOpen) renderConsole({ preserveEditor: true });
 
     try {
@@ -4377,7 +4121,6 @@ export function createMonitorFrontend() {
       if (id) syncingId = null;
       else consoleExtSyncBusy = false;
       if (active) {
-        renderStageOnlyIfOpen();
         if (consoleOpen) renderConsole({ preserveEditor: true });
       }
     }
@@ -4402,7 +4145,6 @@ export function createMonitorFrontend() {
     if (routes.length === 0) return;
 
     consoleSyncAllBusy = true;
-    renderStageOnlyIfOpen();
     if (consoleOpen) renderConsole({ preserveEditor: true });
 
     const messages = [];
@@ -4439,7 +4181,6 @@ export function createMonitorFrontend() {
     } finally {
       consoleSyncAllBusy = false;
       if (active) {
-        renderStageOnlyIfOpen();
         if (consoleOpen) renderConsole({ preserveEditor: true });
       }
     }
@@ -4634,18 +4375,6 @@ export function createMonitorFrontend() {
     );
   }
 
-  function syncStripStagedState() {
-    if (!stripEl) return;
-    for (const slotEl of stripEl.children || []) {
-      const slotId = slotEl?.dataset?.slotId;
-      if (!slotId) continue;
-      const isStaged = stagedSlotId === slotId;
-      slotEl.classList?.toggle?.('is-staged', isStaged);
-      const btn = slotEl.querySelector?.('.sm-thumb-btn');
-      btn?.setAttribute?.('aria-pressed', String(isStaged));
-    }
-  }
-
   function setCssVar(el, name, value) {
     if (!el?.style) return;
     if (typeof el.style.setProperty === 'function') {
@@ -4655,40 +4384,127 @@ export function createMonitorFrontend() {
     }
   }
 
-  function renderStrip(slots, evaluated) {
+  const cardRenderers = new Map();
+  const monitorTypes = new Map();
+  const cardScopes = {};
+
+  function typeKey(item) {
+    return item.external && `${item.external.sourceId}:${item.kind}`;
+  }
+
+  function cardRenderer(item, view) {
+    if (!item.external) return;
+    const type = monitorTypes.get(typeKey(item));
+    const source = cardRenderers.get(item.external.sourceId);
+    if (view === 'console') return type?.console ?? type?.detail ?? source?.console ?? source?.detail;
+    return type?.[view] ?? source?.[view];
+  }
+
+  function discoverCards() {
+    const win = rootEl.ownerDocument.defaultView;
+    cardRenderers.clear();
+    monitorTypes.clear();
+    win.dispatchEvent(new win.CustomEvent('startpage.ext-monitor.cards.v1', {
+      detail: {
+        provide(sourceId, views) {
+          cardRenderers.set(sourceId, views);
+          for (const [kind, type] of Object.entries(views.types || {})) {
+            monitorTypes.set(`${sourceId}:${kind}`, { ...type, sourceId, kind });
+          }
+        },
+      },
+    }));
+    if (consoleOpen && consoleView === 'editor') {
+      const key = typeKey(consoleDraft) || consoleDraft.kind;
+      const editor = monitorTypes.get(key)?.editor;
+      if (cardScopes.editor && !editor) clearCards('editor');
+      if (editor && !cardScopes.editor) renderConsoleEditorView();
+      else consoleBodyEl.querySelector('.sm-kind-switch')?.replaceWith(buildKindSwitch(consoleDraft));
+    }
+    renderedStripSignature = null;
+    render();
+  }
+
+  function clearCards(view) {
+    cardScopes[view]?.abort();
+    delete cardScopes[view];
+  }
+
+  function renderCustomCard(parent, item, view, count = 1) {
+    const draw = cardRenderer(item, view);
+    if (!draw) return false;
+
+    const container = parent.ownerDocument.createElement('div');
+    if (view !== 'console') container.style.cssText = 'width:100%;height:100%';
+    const scope = cardScopes[view] ??= new AbortController();
+    draw({
+      container, item, view, count, signal: scope.signal,
+      refresh: () => fetchSummary({ silent: false }),
+    });
+    parent.append(container);
+    return true;
+  }
+
+  function clipStripCards() {
+    if (!stripEl || stripEl.hidden) return;
+    // Clip in each card's untransformed coordinates. The strip padding is for hover only.
+    const top = stripEl.scrollTop;
+    const space = stripListEl.offsetTop;
+    const bottom = top + stripEl.clientHeight - space * 2;
+    for (const slot of stripListEl.children) {
+      const start = slot.offsetTop;
+      const end = start + slot.offsetHeight;
+      // Allow for rounding of layout pixels at either end of the scroll range.
+      const above = top - start;
+      const below = end - bottom;
+      const outside = end <= top || start >= bottom;
+      const partial = !outside && (above > 1 || below > 1);
+      const clip = partial
+        ? `inset(${above > 1 ? above : -space}px -${space}px ${below > 1 ? below : -space}px)` : '';
+      // Reveal a partial card on hover without scrolling the list or moving its neighbours.
+      const reveal = partial && slot.offsetHeight <= bottom - top;
+      slot.style.clipPath = outside ? 'inset(50%)' : reveal ? '' : clip;
+      slot.style.setProperty('--sm-edge-clip', reveal ? clip : '');
+      slot.style.setProperty('--sm-reveal', reveal ? `0 ${above > 1 ? above : -below}px` : '');
+    }
+  }
+
+  function measureStrip() {
+    if (!stripEl || stripEl.hidden) return;
+    // Use actual card heights, including custom thumbnails. Flex also limits the strip to the viewport.
+    const limit = getDisplay().maxSlots;
+    const last = stripListEl.children[limit - 1];
+    stripEl.style.maxHeight = !last || stripListEl.childElementCount <= limit
+      ? '' : `${last.offsetTop + last.offsetHeight + stripListEl.offsetTop * 2}px`;
+    clipStripCards();
+  }
+
+  function renderStrip(items, evaluated) {
     if (!stripEl) return;
     const doc = stripEl.ownerDocument;
-    const sig =
-      slots.length === 0
-        ? `empty:${evaluated.counts.total}`
-        : JSON.stringify(
-            slots.map(s => [
-              s.id,
-              s.kind,
-              s.label,
-              s.lead.id,
-              s.lead.kind || 'manual',
-              s.lead.aiProvider || '',
-              s.lead.status,
-              s.lead.cycleLabel,
-              countdownParts(s.lead).compact,
-              s.lead.traffic?.usedPercent ?? null,
-              s.lead.ai?.compactText || '',
-              s.lead.ai?.status || '',
-              Math.round(clamp(s.lead.progress, 0, 1) * 100),
-              s.items.length,
-            ]),
-          );
+    const display = getDisplay();
+    const sig = JSON.stringify([display.maxSlots, evaluated.counts.total, evaluated.counts.enabled,
+      items.map(item => [
+        item.id, item.name, item.kind, item.status, item.statusText, item.cycleLabel, item.badge,
+        item.aiProviderLabel, item.kindLabel, countdownParts(item).compact, item.progress,
+        cardRenderer(item, 'thumbnail') ? item : null,
+      ]),
+    ]);
+    if (sig === renderedStripSignature) return;
 
-    if (sig === renderedStripSignature && (stripEl.children?.length || 0) > 0) {
-      syncStripStagedState();
-      return;
-    }
+    const scrollTop = stripEl.scrollTop;
+    renderedStripSignature = null;
+    stripObserver?.disconnect();
+    clearCards('thumbnail');
+    stripListEl.replaceChildren();
+    stripEl.style.maxHeight = '';
 
-    renderedStripSignature = sig;
-    stripEl.replaceChildren();
-
-    if (slots.length === 0) {
+    if (items.length === 0) {
+      // When every active item was explicitly hidden, leave only the launcher.
+      if (evaluated.counts.enabled > 0) {
+        renderedStripSignature = sig;
+        return;
+      }
       const slotEl = doc.createElement('div');
       slotEl.className = 'sm-slot is-empty';
       slotEl.dataset.status = 'normal';
@@ -4723,11 +4539,11 @@ export function createMonitorFrontend() {
         openConsole({ view: evaluated.counts.total === 0 ? 'editor' : 'list' });
       });
       slotEl.append(btn);
-      stripEl.append(slotEl);
+      stripListEl.append(slotEl);
+      renderedStripSignature = sig;
       return;
     }
 
-    const display = getDisplay();
     const shouldPlayEntrance =
       !stripEntrancePlayed &&
       !prefersReducedMotion(doc) &&
@@ -4738,7 +4554,6 @@ export function createMonitorFrontend() {
     }
 
     const isRight = display.dockSide === 'right';
-    const center = (slots.length - 1) / 2;
 
     if (shouldPlayEntrance && launcherSlotEl && typeof launcherSlotEl.animate === 'function') {
       const edgeX = isRight ? 36 : -36;
@@ -4764,89 +4579,69 @@ export function createMonitorFrontend() {
       );
     }
 
-    slots.forEach((slot, index) => {
-      const lead = slot.lead;
+    items.forEach((lead, index) => {
       const countInfo = countdownParts(lead);
-      const isStaged = stagedSlotId === slot.id;
-
       const slotEl = doc.createElement('div');
-      slotEl.className = `sm-slot${slot.kind === 'stack' ? ' is-stack' : ''}${isStaged ? ' is-staged' : ''}`;
+      slotEl.className = 'sm-slot';
       slotEl.dataset.status = lead.status;
-      slotEl.dataset.slotId = slot.id;
+      slotEl.dataset.slotId = `item:${lead.id}`;
       setCssVar(slotEl, '--slot-i', String(index));
-      setCssVar(slotEl, '--slot-offset', String(index - center));
-
-      if (slot.kind === 'stack') {
-        const back2 = doc.createElement('div');
-        back2.className = 'sm-stack-layer sm-stack-back-2';
-        const back1 = doc.createElement('div');
-        back1.className = 'sm-stack-layer sm-stack-back-1';
-        slotEl.append(back2, back1);
-      }
 
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = 'sm-thumb-btn';
-      btn.setAttribute('aria-pressed', String(isStaged));
-      btn.setAttribute('aria-label', `${slot.label}，${lead.statusText}`);
+      btn.setAttribute('aria-label', `${lead.name}，${lead.statusText}`);
 
-      const top = doc.createElement('div');
-      top.className = 'sm-thumb-top';
-      const cat = doc.createElement('span');
-      cat.className = 'sm-thumb-cat';
-      const dot = doc.createElement('i');
-      dot.className = 'sm-dot';
-      cat.append(dot, doc.createTextNode(slot.kind === 'stack' ? slot.label : statusBadgeText(lead.status)));
-      top.append(cat);
+      if (!renderCustomCard(btn, lead, 'thumbnail')) {
+        const top = doc.createElement('div');
+        top.className = 'sm-thumb-top';
+        const cat = doc.createElement('span');
+        cat.className = 'sm-thumb-cat';
+        const dot = doc.createElement('i');
+        dot.className = 'sm-dot';
+        cat.append(dot, doc.createTextNode(statusBadgeText(lead.status)));
+        top.append(cat);
 
-      const pill = doc.createElement('span');
-      pill.className = 'sm-stack-count';
-      pill.textContent =
-        slot.kind === 'stack'
-          ? `${slot.items.length} 项`
-          : lead.badge
-            ? lead.badge
-            : lead.kind === 'ai'
-              ? lead.aiProviderLabel || getAiProviderSpecClient(lead.aiProvider)?.label || lead.aiProvider || 'AI'
-              : lead.kind === 'subscription'
-                ? '订阅'
-                : lead.isCustomKind
-                  ? lead.kindLabel || lead.kind
-                  : lead.cycleLabel;
-      top.append(pill);
+        const pill = doc.createElement('span');
+        pill.className = 'sm-stack-count';
+        pill.textContent = lead.badge || (
+          lead.kind === 'ai'
+            ? lead.aiProviderLabel || getAiProviderSpecClient(lead.aiProvider)?.label || lead.aiProvider || 'AI'
+            : lead.kind === 'subscription'
+              ? '订阅'
+              : lead.isCustomKind
+                ? lead.kindLabel || lead.kind
+                : lead.cycleLabel
+        );
+        top.append(pill);
 
-      const mid = doc.createElement('div');
-      mid.className = 'sm-thumb-mid';
-      const name = doc.createElement('span');
-      name.className = 'sm-thumb-name';
-      const displayName = slot.kind === 'stack' ? lead.name : slot.label;
-      name.textContent = displayName;
-      name.title = displayName;
-      const days = doc.createElement('span');
-      days.className = 'sm-thumb-days';
-      days.textContent = countInfo.compact;
-      mid.append(name, days);
+        const mid = doc.createElement('div');
+        mid.className = 'sm-thumb-mid';
+        const name = doc.createElement('span');
+        name.className = 'sm-thumb-name';
+        name.textContent = lead.name;
+        name.title = lead.name;
+        const days = doc.createElement('span');
+        days.className = 'sm-thumb-days';
+        days.textContent = countInfo.compact;
+        mid.append(name, days);
 
-      const bar = doc.createElement('div');
-      bar.className = 'sm-thumb-bar';
-      const fill = doc.createElement('i');
-      fill.style.width = `${Math.round(clamp(lead.progress, 0, 1) * 100)}%`;
-      bar.append(fill);
+        const bar = doc.createElement('div');
+        bar.className = 'sm-thumb-bar';
+        const fill = doc.createElement('i');
+        fill.style.width = `${Math.round(clamp(lead.progress, 0, 1) * 100)}%`;
+        bar.append(fill);
 
-      btn.append(top, mid, bar);
+        btn.append(top, mid, bar);
+      }
       btn.setAttribute('aria-haspopup', 'dialog');
       btn.addEventListener('click', () => {
-        if (slot.kind === 'stack') {
-          consoleFilterStatus = 'all';
-          consoleSearch = '';
-          openConsole({ view: 'list' });
-        } else {
-          openConsole({ view: 'detail', item: lead });
-        }
+        openConsole({ view: 'detail', item: lead });
       });
       slotEl.append(btn);
-      stripEl.append(slotEl);
+      stripListEl.append(slotEl);
 
+      stripObserver?.observe(slotEl);
       if (shouldPlayEntrance && typeof slotEl.animate === 'function') {
         const edgeX = isRight ? 36 : -36;
         const startTilt = isRight ? -28 : 28;
@@ -4858,10 +4653,8 @@ export function createMonitorFrontend() {
               transform: `rotateY(${startTilt}deg) translate3d(${edgeX}px, 10px, -20px) scale(0.88)`,
             },
             {
-              opacity: isStaged ? 0.48 : 1,
-              transform: isStaged
-                ? `rotateY(${isRight ? -20 : 20}deg) translate3d(${isRight ? 4 : -4}px, 0, -14px) scale(0.88)`
-                : `rotateY(${restTilt}deg) translateZ(0)`,
+              opacity: 1,
+              transform: `rotateY(${restTilt}deg) translateZ(0)`,
             },
           ],
           {
@@ -4873,6 +4666,10 @@ export function createMonitorFrontend() {
         );
       }
     });
+    measureStrip();
+    stripEl.scrollTop = scrollTop;
+    clipStripCards();
+    renderedStripSignature = sig;
   }
 
   function buildAiDetailPanel(doc, item) {
@@ -5070,6 +4867,8 @@ export function createMonitorFrontend() {
   }
 
   function renderItemDetailBody(doc, container, item) {
+    if (renderCustomCard(container, item, 'console')) return;
+
     // Hero Countdown
     const hero = doc.createElement('div');
     hero.className = 'sm-hero';
@@ -5332,15 +5131,13 @@ export function createMonitorFrontend() {
       noteEl.textContent = item.note;
       container.append(noteEl);
     }
-
-    return { notifyState };
   }
 
   function appendItemPrimaryActions(doc, btnGroup, item, { small = false } = {}) {
     const btnClass = small ? 'sm-btn sm-btn-sm' : 'sm-btn';
     const primaryBtnClass = small ? 'sm-btn sm-btn-sm sm-btn-primary' : 'sm-btn sm-btn-primary';
 
-    if (item.external?.canSync) {
+    if (item.enabled && item.external?.canSync) {
       const syncBtn = doc.createElement('button');
       syncBtn.type = 'button';
       syncBtn.className = btnClass;
@@ -5351,7 +5148,7 @@ export function createMonitorFrontend() {
         void syncExternal(item.id);
       });
       btnGroup.append(syncBtn);
-    } else if (item.kind === 'subscription' && item.hasSubscriptionUrl) {
+    } else if (item.enabled && item.kind === 'subscription' && item.hasSubscriptionUrl) {
       const syncBtn = doc.createElement('button');
       syncBtn.type = 'button';
       syncBtn.className = btnClass;
@@ -5362,7 +5159,7 @@ export function createMonitorFrontend() {
         void syncSubscription(item.id);
       });
       btnGroup.append(syncBtn);
-    } else if (item.kind === 'ai' && item.hasAiApiKey) {
+    } else if (item.enabled && item.kind === 'ai' && item.hasAiApiKey) {
       const syncBtn = doc.createElement('button');
       syncBtn.type = 'button';
       syncBtn.className = btnClass;
@@ -5411,231 +5208,11 @@ export function createMonitorFrontend() {
     }
   }
 
-  function renderStageCard(slots, evaluated) {
-    if (!stageCardEl) return;
-    const doc = stageCardEl.ownerDocument;
-    stageCardEl.replaceChildren();
-
-    if (stagedSlotId === null) return;
-
-    let activeSlot = slots.find(s => s.id === stagedSlotId) || null;
-    let activeItem = null;
-
-    if (stagedSlotId !== '__empty__') {
-      if (activeSlot) {
-        activeItem = activeSlot.items.find(it => it.id === stagedItemId) || activeSlot.lead;
-      } else {
-        activeItem = evaluated.items.find(it => it.id === stagedItemId) || slots[0]?.lead || null;
-        if (activeItem) {
-          activeSlot = slots.find(s => s.items.some(it => it.id === activeItem.id)) || slots[0] || null;
-          stagedSlotId = activeSlot ? activeSlot.id : '__empty__';
-        } else {
-          stagedSlotId = '__empty__';
-        }
-      }
-      if (activeItem) stagedItemId = activeItem.id;
-    }
-
-    stageCardEl.dataset.status = activeItem ? activeItem.status : 'normal';
-
-    // Header
-    const head = doc.createElement('div');
-    head.className = 'sm-stage-head';
-    const titleGroup = doc.createElement('div');
-    titleGroup.className = 'sm-stage-title-group';
-
-    const badges = doc.createElement('div');
-    badges.className = 'sm-stage-badges';
-    if (activeItem) {
-      const statusPill = doc.createElement('span');
-      statusPill.className = 'sm-pill sm-pill-tone';
-      const dot = doc.createElement('i');
-      dot.className = 'sm-dot';
-      statusPill.append(dot, doc.createTextNode(statusBadgeText(activeItem.status)));
-      badges.append(statusPill);
-      if (activeItem.kind === 'subscription') {
-        const kindPill = doc.createElement('span');
-        kindPill.className = 'sm-pill';
-        kindPill.textContent = '节点订阅';
-        badges.append(kindPill);
-      } else if (activeItem.kind === 'ai') {
-        const kindPill = doc.createElement('span');
-        kindPill.className = 'sm-pill';
-        kindPill.textContent = `AI · ${activeItem.aiProviderLabel || activeItem.aiProvider}`;
-        badges.append(kindPill);
-      } else if (activeItem.isCustomKind) {
-        const kindPill = doc.createElement('span');
-        kindPill.className = 'sm-pill';
-        kindPill.textContent = activeItem.kindLabel || activeItem.kind;
-        badges.append(kindPill);
-      }
-      if (activeItem.external) {
-        const srcPill = doc.createElement('span');
-        srcPill.className = 'sm-pill';
-        srcPill.textContent = `来源 · ${activeItem.external.sourceName || activeItem.external.sourceId}${activeItem.external.stale ? '（缓存）' : ''}`;
-        badges.append(srcPill);
-      }
-      if (!activeItem.external || activeItem.cycleMonths > 0) {
-        const cyclePill = doc.createElement('span');
-        cyclePill.className = 'sm-pill';
-        cyclePill.textContent = activeItem.cycleLabel;
-        badges.append(cyclePill);
-      }
-    } else {
-      const overviewPill = doc.createElement('span');
-      overviewPill.className = 'sm-pill';
-      overviewPill.textContent = '到期监控';
-      badges.append(overviewPill);
-    }
-
-    const title = doc.createElement('h2');
-    title.className = 'sm-stage-title';
-    title.textContent = activeItem ? activeItem.name : '台前调度 · 到期监控';
-    titleGroup.append(badges, title);
-
-    const tools = doc.createElement('div');
-    tools.className = 'sm-stage-tools';
-
-    if (activeItem) {
-      const editBtn = doc.createElement('button');
-      editBtn.type = 'button';
-      editBtn.className = 'sm-icon-btn';
-      editBtn.textContent = activeItem.external ? '配置' : '编辑';
-      editBtn.addEventListener('click', () => {
-        openConsole({ view: 'editor', item: activeItem });
-      });
-      tools.append(editBtn);
-    }
-
-    if (evaluated.items.length > 0) {
-      const allBtn = doc.createElement('button');
-      allBtn.type = 'button';
-      allBtn.className = 'sm-icon-btn';
-      allBtn.textContent = '总览';
-      allBtn.title = '打开监控台总览';
-      allBtn.addEventListener('click', () => {
-        openConsole({ view: 'list' });
-      });
-      tools.append(allBtn);
-    }
-
-    const refreshBtn = doc.createElement('button');
-    refreshBtn.type = 'button';
-    refreshBtn.className = 'sm-icon-btn';
-    refreshBtn.textContent = refreshing ? '刷新中' : '刷新';
-    refreshBtn.disabled = refreshing;
-    refreshBtn.addEventListener('click', () => {
-      void fetchSummary({ silent: false });
-    });
-
-    const settingsBtn = doc.createElement('button');
-    settingsBtn.type = 'button';
-    settingsBtn.className = 'sm-icon-btn';
-    settingsBtn.textContent = '设置';
-    settingsBtn.addEventListener('click', () => {
-      currentCtx?.openSettings?.('plugin-settings', { pluginId: manifest.id });
-    });
-
-    const closeBtn = doc.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'sm-icon-btn';
-    closeBtn.textContent = '收起';
-    closeBtn.setAttribute('aria-label', '收起台前卡片');
-    closeBtn.addEventListener('click', () => closeStage());
-
-    tools.append(refreshBtn, settingsBtn, closeBtn);
-    head.append(titleGroup, tools);
-    stageCardEl.append(head);
-
-    const body = doc.createElement('div');
-    body.className = 'sm-stage-body';
-    stageCardEl.append(body);
-
-    // Empty / Disabled State Onboarding
-    if (!activeItem) {
-      const emptyBox = doc.createElement('div');
-      emptyBox.className = 'sm-empty-body';
-      const p = doc.createElement('p');
-      p.textContent =
-        evaluated.counts.total > 0
-          ? '当前所有监控项都已停用，可在监控台中重新开启。'
-          : '还没有监控项。请在监控台弹窗中添加 VPS、节点订阅、域名或 AI 会员到期日期，台前调度卡片会自动呈现在这里。';
-      const btnRow = doc.createElement('div');
-      btnRow.className = 'sm-btn-group';
-      const goConsoleBtn = doc.createElement('button');
-      goConsoleBtn.type = 'button';
-      goConsoleBtn.className = 'sm-btn sm-btn-primary';
-      goConsoleBtn.textContent = evaluated.counts.total > 0 ? '打开监控台管理' : '打开监控台添加';
-      goConsoleBtn.addEventListener('click', () => {
-        openConsole({ view: evaluated.counts.total === 0 ? 'editor' : 'list' });
-      });
-      const goSettingsBtn = doc.createElement('button');
-      goSettingsBtn.type = 'button';
-      goSettingsBtn.className = 'sm-btn';
-      goSettingsBtn.textContent = '基础设置';
-      goSettingsBtn.addEventListener('click', () => {
-        currentCtx?.openSettings?.('plugin-settings', { pluginId: manifest.id });
-      });
-      btnRow.append(goConsoleBtn, goSettingsBtn);
-      emptyBox.append(p, btnRow);
-      body.append(emptyBox);
-      return;
-    }
-
-    // Group Switcher for Stacked Cards
-    if (activeSlot && activeSlot.items.length > 1) {
-      const tabs = doc.createElement('div');
-      tabs.className = 'sm-group-tabs';
-      for (const item of activeSlot.items) {
-        const tab = doc.createElement('button');
-        tab.type = 'button';
-        tab.className = `sm-group-tab${item.id === activeItem.id ? ' is-current' : ''}`;
-        tab.dataset.status = item.status;
-        const dot = doc.createElement('i');
-        dot.className = 'sm-dot';
-        const txt = doc.createTextNode(`${item.name} · ${countdownParts(item).compact}`);
-        tab.append(dot, txt);
-        tab.addEventListener('click', () => {
-          if (stagedItemId === item.id) return;
-          stagedItemId = item.id;
-          renderStageOnlyIfOpen();
-          animateStageContentShift();
-        });
-        tabs.append(tab);
-      }
-      body.append(tabs);
-    }
-
-    const { notifyState } = renderItemDetailBody(doc, body, activeItem);
-
-    // Footer Actions
-    const foot = doc.createElement('div');
-    foot.className = 'sm-stage-foot';
-    const btnGroup = doc.createElement('div');
-    btnGroup.className = 'sm-btn-group';
-    appendItemPrimaryActions(doc, btnGroup, activeItem, { small: false });
-
-    const metaInfo = doc.createElement('span');
-    metaInfo.className = 'sm-foot-meta';
-    if (notifyState.hasSummary) {
-      if (!notifyState.enabled) {
-        metaInfo.textContent = '后台提醒已关闭';
-      } else if (!notifyState.extNotifyAvailable) {
-        metaInfo.textContent = '未连接通知插件';
-      } else {
-        const effectiveDefault = notifyState.defaultProfile || notifyState.extNotifyDefaultProfile || '';
-        metaInfo.textContent = effectiveDefault ? `通知就绪 · 默认：${effectiveDefault}` : '通知就绪';
-      }
-    }
-
-    if (btnGroup.childNodes.length > 0 || metaInfo.textContent) {
-      foot.append(btnGroup, metaInfo);
-      stageCardEl.append(foot);
-    }
-  }
-
   function consoleGlyph(doc, name) {
     const paths = {
+      eye: 'M2 12Q12 -4 22 12Q12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+      eyeOff: 'M3 3l18 18M9 5q7-2 13 7l-3 4M6 7l-4 5q6 9 14 6M10 10a3 3 0 0 0 4 4',
+      grip: 'M9 5h.1M15 5h.1M9 12h.1M15 12h.1M9 19h.1M15 19h.1',
       search: 'M16 16l5 5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0',
       refresh: 'M20 10a8 8 0 1 0-1 7 M20 4v6h-6',
       settings: 'M3 7h3m5 0h10M3 17h10m5 0h3 M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
@@ -5734,10 +5311,10 @@ export function createMonitorFrontend() {
     const refreshBtn = doc.createElement('button');
     refreshBtn.type = 'button';
     refreshBtn.className = 'sm-icon-btn';
-    refreshBtn.title = refreshing ? '刷新中' : '刷新';
+    refreshBtn.title = pendingSummary ? '刷新中' : '刷新';
     refreshBtn.setAttribute('aria-label', refreshBtn.title);
     refreshBtn.append(consoleGlyph(doc, 'refresh'));
-    refreshBtn.disabled = refreshing;
+    refreshBtn.disabled = Boolean(pendingSummary);
     refreshBtn.addEventListener('click', () => {
       void fetchSummary({ silent: false });
     });
@@ -5915,7 +5492,8 @@ export function createMonitorFrontend() {
     consoleBodyEl.replaceChildren();
     consoleBodyEl.dataset.view = 'list';
 
-    const { items, counts } = evaluated;
+    const { counts } = evaluated;
+    const items = displayItems(evaluated);
     const notifyBar = buildConsoleNotifyBar(doc);
 
     const sidebar = doc.createElement('aside');
@@ -5984,7 +5562,102 @@ export function createMonitorFrontend() {
     if (!consoleBodyEl) return;
     const listWrap = consoleBodyEl.querySelector?.('[data-role="console-list"]');
     if (!listWrap) return;
-    populateConsoleList(listWrap, evaluated.items);
+    populateConsoleList(listWrap, displayItems(evaluated));
+  }
+
+  function buildSortHandle(row, item) {
+    const handle = row.ownerDocument.createElement('button');
+    handle.type = 'button';
+    handle.className = 'sm-sort-handle';
+    handle.title = '拖动调整顺序';
+    handle.setAttribute('aria-label', `拖动调整「${item.name}」顺序`);
+    handle.disabled = consoleBusy || !!pendingOrder || !backendSummary;
+    handle.append(consoleGlyph(row.ownerDocument, 'grip'));
+
+    const groupRows = () => Array.from(row.parentElement.querySelectorAll(
+      `.sm-overview-row[data-enabled="${row.dataset.enabled}"]`,
+    ));
+    function move(rows, from, to) {
+      if (to === from || to < 0 || to >= rows.length) return;
+      // Replace only visible positions so filtering never moves hidden items.
+      const items = displayItems(getEvaluated());
+      const current = new Set(items.filter(it => it.enabled === item.enabled).map(it => it.id));
+      const visible = rows.map(el => el.dataset.itemId).filter(id => current.has(id));
+      if (!current.has(item.id)) return;
+      const members = new Set(visible);
+      visible.splice(visible.indexOf(item.id), 1);
+      const target = rows.slice(0, to + (to > from ? 1 : 0))
+        .filter(el => el !== row && current.has(el.dataset.itemId)).length;
+      visible.splice(target, 0, item.id);
+      let index = 0;
+      const ids = items.map(it => members.has(it.id) ? visible[index++] : it.id);
+      void saveOrder(ids);
+    }
+
+    handle.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || !event.isPrimary || cancelDrag || handle.disabled) return;
+      const rows = groupRows();
+      if (rows.length < 2) return;
+      const from = rows.indexOf(row);
+      const win = row.ownerDocument.defaultView;
+      const toolbar = consoleBodyEl.querySelector('.sm-filter-inputs');
+      let y = event.clientY;
+      let to = from;
+      let frame;
+      handle.setPointerCapture(event.pointerId);
+      row.classList.add('is-dragging');
+
+      function preview() {
+        const bounds = consoleBodyEl.getBoundingClientRect();
+        const top = Math.max(bounds.top, toolbar.getBoundingClientRect().bottom);
+        const speed = y < top + 30 ? -9 : y > bounds.bottom - 30 ? 9 : 0;
+        const oldScroll = consoleBodyEl.scrollTop;
+        if (speed) consoleBodyEl.scrollTop += speed;
+        let target = 0;
+        for (const el of rows) {
+          if (el === row) continue;
+          const rect = el.getBoundingClientRect();
+          // Crossing into the target's middle third should work in either direction.
+          const threshold = target < from ? 2 / 3 : 1 / 3;
+          if (y < rect.top + rect.height * threshold) break;
+          target++;
+        }
+        if (to !== target) {
+          delete rows[to].dataset.drop;
+          to = target;
+          if (to !== from) rows[to].dataset.drop = to < from ? 'before' : 'after';
+        }
+        if (oldScroll !== consoleBodyEl.scrollTop) frame = win.requestAnimationFrame(preview);
+      }
+
+      function drag(e) {
+        if (e.pointerId !== event.pointerId) return;
+        y = e.clientY;
+        win.cancelAnimationFrame(frame);
+        preview();
+      }
+      function cancel() {
+        win.cancelAnimationFrame(frame);
+        handle.removeEventListener('pointermove', drag);
+        handle.removeEventListener('pointerup', drop);
+        handle.removeEventListener('lostpointercapture', cancel);
+        if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+        row.classList.remove('is-dragging');
+        delete rows[to].dataset.drop;
+        cancelDrag = null;
+      }
+      function drop(e) {
+        if (e.pointerId !== event.pointerId) return;
+        cancel();
+        move(rows, from, to);
+        if (!pendingOrder) renderConsole({ preserveEditor: true });
+      }
+      cancelDrag = cancel;
+      handle.addEventListener('pointermove', drag);
+      handle.addEventListener('pointerup', drop);
+      handle.addEventListener('lostpointercapture', cancel);
+    });
+    return handle;
   }
 
   function buildOverviewRow(doc, item, notifyState) {
@@ -6113,12 +5786,26 @@ export function createMonitorFrontend() {
       openConsole({ view: 'editor', item });
     });
 
-    actions.append(switchBtn, editBtn);
-    row.append(hitBtn, actions);
+    const visible = item.showOnStage !== false;
+    const stageBtn = doc.createElement('button');
+    stageBtn.type = 'button';
+    stageBtn.className = 'sm-stage-toggle';
+    stageBtn.disabled = consoleBusy || !backendSummary;
+    stageBtn.setAttribute('aria-pressed', String(visible));
+    stageBtn.setAttribute('aria-label', `在台前调度显示「${item.name}」`);
+    stageBtn.title = visible ? '从台前调度隐藏，不影响监控和提醒' : '在台前调度显示（启用后生效）';
+    stageBtn.append(consoleGlyph(doc, visible ? 'eye' : 'eyeOff'));
+    stageBtn.addEventListener('click', () => {
+      const message = visible ? '已从台前调度隐藏' : item.enabled ? '已在台前调度显示' : '启用后将在台前调度显示';
+      void updateItemFlag(item, 'items/stage', { showOnStage: !visible }, message);
+    });
+    actions.append(stageBtn, switchBtn, editBtn);
+    row.append(buildSortHandle(row, item), hitBtn, actions);
     return row;
   }
 
   function populateConsoleList(listWrap, allItems) {
+    cancelDrag?.();
     const doc = listWrap.ownerDocument;
     listWrap.replaceChildren();
 
@@ -6350,7 +6037,7 @@ export function createMonitorFrontend() {
     const editBtn = doc.createElement('button');
     editBtn.type = 'button';
     editBtn.className = 'sm-btn sm-btn-sm';
-    editBtn.textContent = item.external ? '通知配置' : '编辑';
+    editBtn.textContent = item.external && !monitorTypes.get(typeKey(item))?.editor ? '通知配置' : '编辑';
     editBtn.disabled = consoleBusy;
     editBtn.addEventListener('click', () => {
       openConsole({ view: 'editor', item, returnToDetailId: item.id });
@@ -6477,8 +6164,8 @@ export function createMonitorFrontend() {
       const reloadBtn = doc.createElement('button');
       reloadBtn.type = 'button';
       reloadBtn.className = 'sm-btn sm-btn-sm';
-      reloadBtn.textContent = refreshing ? '读取中…' : '重新读取';
-      reloadBtn.disabled = refreshing;
+      reloadBtn.textContent = pendingSummary ? '读取中…' : '重新读取';
+      reloadBtn.disabled = Boolean(pendingSummary);
       reloadBtn.addEventListener('click', () => {
         void fetchSummary({ silent: false });
       });
@@ -6505,7 +6192,67 @@ export function createMonitorFrontend() {
     }
   }
 
+  function buildKindSwitch(draft) {
+    const doc = consoleBodyEl.ownerDocument;
+    const isEdit = Boolean(consoleEditingId);
+    const selected = typeKey(draft) || draft.kind;
+    const kindSwitch = doc.createElement('div');
+    kindSwitch.className = 'sm-kind-switch';
+    kindSwitch.setAttribute('role', 'tablist');
+    kindSwitch.setAttribute('aria-label', '监控类型');
+    for (const [kindVal, kindLabel] of [
+      ['manual', '手动到期'],
+      ['subscription', '机场 / 节点订阅'],
+      ['ai', 'AI 订阅'],
+      ...[...monitorTypes].filter(([, type]) => type.editor).map(([key, type]) => [key, type.label]),
+    ]) {
+      const kBtn = doc.createElement('button');
+      kBtn.type = 'button';
+      kBtn.className = `sm-kind-btn${selected === kindVal ? ' is-active' : ''}`;
+      kBtn.setAttribute('role', 'tab');
+      kBtn.setAttribute('aria-selected', String(selected === kindVal));
+      kBtn.append(consoleGlyph(doc, monitorTypes.has(kindVal) ? 'external' : kindVal), kindLabel);
+      kBtn.disabled = consoleBusy || consoleParseBusy;
+      kBtn.addEventListener('click', () => {
+        if (selected === kindVal) return;
+        const type = monitorTypes.get(kindVal);
+        if (isEdit && draft.external?.sourceId !== type?.sourceId) {
+          consoleDraft = emptyDraft();
+          consoleEditingId = null;
+          consoleReturnToDetailId = null;
+        }
+        consoleDraft.kind = consoleDraft.external ? type.kind : kindVal;
+        if (consoleDraft.external) consoleDraft.kindLabel = type.label;
+        if (kindVal === 'ai' && !consoleEditingId && consoleDraft.cycle === 'monthly') {
+          consoleDraft.cycle = 'none';
+        }
+        consoleError = '';
+        consoleParsePreview = null;
+        renderConsole({ preserveEditor: false, resetScroll: true });
+      });
+      kindSwitch.append(kBtn);
+    }
+    return kindSwitch;
+  }
+
+  function mountTypeEditor(type, item) {
+    const container = consoleBodyEl.ownerDocument.createElement('div');
+    container.className = 'sm-console-form';
+    consoleBodyEl.append(container);
+    const { signal } = cardScopes.editor = new AbortController();
+    signal.addEventListener('abort', () => container.remove());
+    async function done() {
+      if (signal.aborted) return;
+      exitEditorView();
+      renderConsole({ resetScroll: true });
+      if (pendingSummary) await pendingSummary;
+      await fetchSummary({ silent: false });
+    }
+    type.editor({ container, item, signal, done });
+  }
+
   function renderConsoleEditorView() {
+    clearCards('editor');
     const doc = consoleBodyEl.ownerDocument;
     consoleBodyEl.replaceChildren();
     consoleBodyEl.dataset.view = 'editor';
@@ -6702,39 +6449,23 @@ export function createMonitorFrontend() {
         });
       });
 
-      consoleBodyEl.append(head, form);
+      consoleBodyEl.append(head, buildKindSwitch(draft));
+      const type = monitorTypes.get(typeKey(draft));
+      if (type?.editor) {
+        mountTypeEditor(type, getEvaluated().items.find(it => it.id === draft.id));
+      }
+      consoleBodyEl.append(form);
       return;
     }
 
-    const kindSwitch = doc.createElement('div');
-    kindSwitch.className = 'sm-kind-switch';
-    kindSwitch.setAttribute('role', 'tablist');
-    kindSwitch.setAttribute('aria-label', '监控类型');
     const isSub = draft.kind === 'subscription';
     const isAi = draft.kind === 'ai';
-    for (const [kindVal, kindLabel] of [
-      ['manual', '手动到期'],
-      ['subscription', '机场 / 节点订阅'],
-      ['ai', 'AI 订阅'],
-    ]) {
-      const kBtn = doc.createElement('button');
-      kBtn.type = 'button';
-      kBtn.className = `sm-kind-btn${(draft.kind || 'manual') === kindVal ? ' is-active' : ''}`;
-      kBtn.setAttribute('role', 'tab');
-      kBtn.setAttribute('aria-selected', String((draft.kind || 'manual') === kindVal));
-      kBtn.append(consoleGlyph(doc, kindVal), kindLabel);
-      kBtn.disabled = consoleBusy || consoleParseBusy;
-      kBtn.addEventListener('click', () => {
-        if ((draft.kind || 'manual') === kindVal) return;
-        draft.kind = kindVal;
-        if (kindVal === 'ai' && !isEdit && draft.cycle === 'monthly') {
-          draft.cycle = 'none';
-        }
-        consoleError = '';
-        consoleParsePreview = null;
-        renderConsole({ preserveEditor: false, resetScroll: true });
-      });
-      kindSwitch.append(kBtn);
+    const kindSwitch = buildKindSwitch(draft);
+    const type = monitorTypes.get(draft.kind);
+    if (type?.editor) {
+      consoleBodyEl.append(head, kindSwitch);
+      mountTypeEditor(type, null);
+      return;
     }
     form.append(kindSwitch);
 
@@ -7288,6 +7019,11 @@ export function createMonitorFrontend() {
 
   function renderConsole({ preserveEditor = false, resetScroll = false } = {}) {
     if (!consoleBackdropEl || !consoleOpen) return;
+    // A background refresh must not replace the row holding pointer capture.
+    if (cancelDrag && consoleView === 'list' && !resetScroll) return;
+    cancelDrag?.();
+    clearCards('console');
+    if (consoleView !== 'editor') clearCards('editor');
     const prevView = consoleBodyEl?.dataset?.view || '';
     const viewChanged = prevView !== consoleView;
     const evaluated = getEvaluated();
@@ -7315,18 +7051,10 @@ export function createMonitorFrontend() {
     if (viewChanged || resetScroll) resetConsoleScroll();
   }
 
-  function renderStageOnlyIfOpen() {
-    if (!rootEl || stagedSlotId === null) return;
-    const evaluated = getEvaluated();
-    const slots = buildStageSlots(evaluated.items, getDisplay());
-    renderStageCard(slots, evaluated);
-  }
-
   function render() {
     if (!rootEl) return;
-    const display = getDisplay();
     const evaluated = getEvaluated();
-    const slots = buildStageSlots(evaluated.items, display);
+    const stageItems = displayItems(evaluated).filter(item => item.enabled && item.showOnStage !== false);
 
     const leadStatus = evaluated.items.find(it => it.enabled)?.status || 'normal';
     if (grabberDotEl) {
@@ -7334,8 +7062,7 @@ export function createMonitorFrontend() {
     }
 
     renderLauncher(evaluated);
-    renderStrip(slots, evaluated);
-    renderStageCard(slots, evaluated);
+    renderStrip(stageItems, evaluated);
     if (consoleOpen) {
       renderConsole({ preserveEditor: true });
     }
@@ -7404,19 +7131,13 @@ export function createMonitorFrontend() {
 
       stripEl = doc.createElement('aside');
       stripEl.className = 'sm-strip';
+      stripListEl = doc.createElement('div');
+      stripListEl.className = 'sm-strip-list';
+      stripEl.append(stripListEl);
+      if (doc.defaultView.ResizeObserver) stripObserver = new doc.defaultView.ResizeObserver(measureStrip);
       stripEl.setAttribute('aria-label', '到期监控台前调度列表');
 
       dockEl.append(launcherSlotEl, stripEl);
-
-      stageWrapEl = doc.createElement('div');
-      stageWrapEl.className = 'sm-stage-wrap';
-      stageWrapEl.hidden = true;
-
-      stageCardEl = doc.createElement('section');
-      stageCardEl.className = 'sm-stage-card';
-      stageCardEl.setAttribute('role', 'dialog');
-      stageCardEl.setAttribute('aria-label', '到期监控详情');
-      stageWrapEl.append(stageCardEl);
 
       consoleBackdropEl = doc.createElement('div');
       consoleBackdropEl.className = 'sm-console-backdrop';
@@ -7438,7 +7159,7 @@ export function createMonitorFrontend() {
       consoleDialogEl.append(consoleHeadEl, consoleBodyEl, consoleFootEl);
       consoleBackdropEl.append(consoleDialogEl);
 
-      rootEl.append(sensorEl, dockEl, stageWrapEl, consoleBackdropEl);
+      rootEl.append(sensorEl, dockEl, consoleBackdropEl);
       container.append(rootEl);
 
       launcherEl.addEventListener('click', () => {
@@ -7490,6 +7211,7 @@ export function createMonitorFrontend() {
           schedulePeekHide();
         }
       });
+      stripEl.addEventListener('scroll', clipStripCards, { passive: true });
       stripEl.addEventListener('pointerenter', onPointerEnter);
       stripEl.addEventListener('pointerleave', onPointerLeave);
       stripEl.addEventListener('focusin', () => {
@@ -7502,10 +7224,9 @@ export function createMonitorFrontend() {
       });
 
       const onDocPointerDown = event => {
-        if (!active || (stagedSlotId === null && !peekVisible)) return;
+        if (!active || !peekVisible) return;
         const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
         if (
-          path.includes(stageCardEl) ||
           path.includes(stripEl) ||
           path.includes(sensorEl) ||
           path.includes(launcherSlotEl) ||
@@ -7514,9 +7235,7 @@ export function createMonitorFrontend() {
         ) {
           return;
         }
-        if (stagedSlotId !== null) {
-          closeStage();
-        } else if (peekVisible) {
+        if (peekVisible) {
           hidePeek();
         }
       };
@@ -7536,16 +7255,13 @@ export function createMonitorFrontend() {
           }
           return;
         }
-        if (stagedSlotId !== null) {
-          closeStage();
-          return;
-        }
         if (peekVisible) {
           hidePeek();
         }
       };
       const onResize = () => {
         syncVisibilityAttributes();
+        measureStrip();
       };
 
       doc.addEventListener('pointerdown', onDocPointerDown);
@@ -7566,7 +7282,7 @@ export function createMonitorFrontend() {
         if (!active) return;
         if (doc.visibilityState && doc.visibilityState !== 'visible') return;
         if (consoleOpen && consoleView === 'editor') return;
-        if ((backendSummary?.counts?.ai || 0) === 0) return;
+        if (!backendSummary?.items.some(item => item.enabled && item.kind === 'ai')) return;
         const intervalMs = Math.max(60_000, Math.min(getAiSyncIntervalMinutes(), 10) * 30_000);
         if (Date.now() - lastSummaryFetchedAt >= intervalMs) {
           void fetchSummary({ silent: true });
@@ -7586,16 +7302,11 @@ export function createMonitorFrontend() {
         },
       ];
 
-      // Initial render + optional auto-open
-      const display = getDisplay();
-      const initialEvaluated = getEvaluated();
-      const initialSlots = buildStageSlots(initialEvaluated.items, display);
-      if (display.enabled && display.defaultExpanded && initialSlots.length > 0) {
-        stagedSlotId = initialSlots[0].id;
-        stagedItemId = initialSlots[0].lead.id;
-      }
-
-      render();
+      const win = doc.defaultView;
+      const changed = 'startpage.ext-monitor.cards-changed.v1';
+      win.addEventListener(changed, discoverCards);
+      cleanups.push(() => win.removeEventListener(changed, discoverCards));
+      discoverCards();
       void fetchSummary({ silent: true });
     },
     update(ctx) {
@@ -7609,8 +7320,9 @@ export function createMonitorFrontend() {
       void fetchSummary({ silent: true });
     },
     unmount() {
+      cancelDrag?.();
+      pendingOrder = null;
       active = false;
-      cancelClosing();
       cancelConsoleClosing();
       clearPeekTimer();
       clearConfirmDelete();
@@ -7623,6 +7335,9 @@ export function createMonitorFrontend() {
           /* Ignore cleanup failures during unmount. */
         }
       }
+      for (const view of Object.keys(cardScopes)) clearCards(view);
+      cardRenderers.clear();
+      monitorTypes.clear();
       currentCtx?.reportWorkArea?.(null);
       rootEl?.remove();
       rootEl = null;
@@ -7634,9 +7349,10 @@ export function createMonitorFrontend() {
       launcherEl = null;
       launcherDotEl = null;
       launcherBadgeEl = null;
+      stripObserver?.disconnect();
+      stripObserver = null;
+      stripListEl = null;
       stripEl = null;
-      stageWrapEl = null;
-      stageCardEl = null;
       consoleBackdropEl = null;
       consoleDialogEl = null;
       consoleHeadEl = null;
@@ -7645,8 +7361,6 @@ export function createMonitorFrontend() {
       styleEl = null;
       backendSummary = null;
       currentHostTheme = 'light';
-      stagedSlotId = null;
-      stagedItemId = null;
       peekVisible = false;
       peekPinned = false;
       renderedStripSignature = null;

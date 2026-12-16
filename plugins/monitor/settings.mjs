@@ -75,16 +75,10 @@ export const settingsSchema = {
           visibleWhen: { key: 'display.enabled', equals: true },
         },
         {
-          key: 'display.defaultExpanded',
-          type: 'boolean',
-          label: '打开首页时默认展开首张台前卡',
-          default: false,
-          visibleWhen: { key: 'display.enabled', equals: true },
-        },
-        {
           key: 'display.maxSlots',
           type: 'number',
-          label: '最大侧边槽位数',
+          label: '单屏最多显示卡片数',
+          description: '超出后可在卡片区上下滚动。屏幕较矮时，实际显示数量会自动减少。',
           min: 2,
           max: 8,
           step: 1,
@@ -269,7 +263,7 @@ export const settingsSchema = {
 export const manifest = {
   id: 'ext-monitor',
   name: '到期监控',
-  version: '1.6.1',
+  version: '1.7.0',
   identifiers: ['ext-monitor.stage'],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-notify', name: '通知' }],
@@ -309,7 +303,6 @@ export function readMonitorConfig(rawConfig) {
     cardTheme,
     consoleTheme: rawDisplay.consoleTheme ?? 'auto',
     autoHide: rawDisplay.autoHide === true,
-    defaultExpanded: rawDisplay.defaultExpanded === true,
     maxSlots: clampInt(rawDisplay.maxSlots, 2, 8, 5),
   };
 

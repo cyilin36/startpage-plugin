@@ -1616,6 +1616,7 @@ export function evaluateItem(
     cycleTotalDays,
     progress,
     ...(external ? { external } : {}),
+    ...(external && item.cardData !== undefined ? { cardData: item.cardData } : {}),
     ...(hero ? { hero } : {}),
     ...(customStatus ? { customStatus } : {}),
     ...(customStatusText ? { customStatusText } : {}),

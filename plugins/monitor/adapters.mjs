@@ -16,6 +16,7 @@ import {
 
 export const MONITOR_REPORT_CHANNEL = 'startpage.ext-monitor.report.v1';
 export const MONITOR_SOURCES_CHANNEL = 'startpage.ext-monitor.sources.v1';
+export const MONITOR_ENABLED_CHANNEL = 'startpage.ext-monitor.enabled.v1';
 export const MONITOR_READY_CHANNEL = 'startpage.ext-monitor.ready.v1';
 export const EXTERNAL_ID_PREFIX = 'ext:';
 export const MAX_ITEMS_PER_SOURCE = 100;
@@ -381,6 +382,7 @@ export function normalizeExternalReportedItem(
   if (customStatus) item.customStatus = customStatus;
   if (customStatusText) item.customStatusText = customStatusText;
   if (hero) item.hero = hero;
+  if (raw.cardData !== undefined) item.cardData = raw.cardData;
   if (customProgress !== null) item.customProgress = customProgress;
   if (progressLabel) item.progressLabel = progressLabel;
   if (progressValueText) item.progressValueText = progressValueText;

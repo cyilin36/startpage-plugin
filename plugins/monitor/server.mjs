@@ -4,6 +4,7 @@ import {
   EXTERNAL_ID_PREFIX,
   MAX_ITEMS_PER_SOURCE,
   MAX_TOTAL_EXTERNAL_ITEMS,
+  MONITOR_ENABLED_CHANNEL,
   MONITOR_READY_CHANNEL,
   MONITOR_REPORT_CHANNEL,
   MONITOR_SOURCES_CHANNEL,
@@ -48,6 +49,7 @@ export const NOTIFY_STATUS_CHANNEL = 'startpage.ext-notify.status';
 export {
   MONITOR_REPORT_CHANNEL,
   MONITOR_SOURCES_CHANNEL,
+  MONITOR_ENABLED_CHANNEL,
   MONITOR_READY_CHANNEL,
   MONITOR_AI_PROVIDERS_CHANNEL,
 };
@@ -268,6 +270,13 @@ function normalizeExternalItemsStore(rawExternalItems) {
   return out;
 }
 
+function removeStagePreferences(storage, matches) {
+  const before = storage.itemOrder.length + storage.hiddenStageIds.length;
+  storage.itemOrder = storage.itemOrder.filter(id => !matches(id));
+  storage.hiddenStageIds = storage.hiddenStageIds.filter(id => !matches(id));
+  return before !== storage.itemOrder.length + storage.hiddenStageIds.length;
+}
+
 function normalizeStorage(rawDoc) {
   const raw = isObject(rawDoc?.data) ? rawDoc.data : isObject(rawDoc) ? rawDoc : {};
   const items = Array.isArray(raw.items)
@@ -275,6 +284,8 @@ function normalizeStorage(rawDoc) {
     : [];
   return {
     itemsInitialized: raw.itemsInitialized === true,
+    hiddenStageIds: Array.isArray(raw.hiddenStageIds) ? raw.hiddenStageIds.filter(id => typeof id === 'string') : [],
+    itemOrder: Array.isArray(raw.itemOrder) ? raw.itemOrder.filter(id => typeof id === 'string') : [],
     items,
     externalItems: normalizeExternalItemsStore(raw.externalItems),
     externalOverrides: normalizeExternalOverrides(raw.externalOverrides),
@@ -594,6 +605,7 @@ export function createMonitorBackend(dependencies = {}) {
         const pushedSources = new Map();
         const sourceLastAutoSyncMs = new Map();
         const reportChannel = channel(MONITOR_REPORT_CHANNEL);
+        let externalState;
 
         function clearPushedSource(sourceId) {
           const entry = pushedSources.get(sourceId);
@@ -636,16 +648,26 @@ export function createMonitorBackend(dependencies = {}) {
           };
         }
 
-        function collectExternalItemsAndSources(storage) {
+        function enabledLookup(storage, sourceId) {
+          return (externalId, defaultEnabled = true) =>
+            storage.externalOverrides[makeExternalItemId(sourceId, externalId)]?.enabled ?? defaultEnabled;
+        }
+
+        function publishEnabled(item, enabled) {
+          if (item.enabled === enabled) return;
+          const { sourceId, externalId } = item.external;
+          channel(MONITOR_ENABLED_CHANNEL).publish({ version: 1, sourceId, externalId, enabled });
+        }
+
+        function collectExternalItemsAndSources(storage, liveAdapters = queryExternalSources(), sourceIds) {
           const nowIso = new Date(now()).toISOString();
           const bySource = new Map();
-          const liveAdapters = queryExternalSources();
-
           for (const adapter of liveAdapters) {
             const srcId = adapter.source.id;
+            if (sourceIds && !sourceIds.has(srcId)) continue;
             let rawList = [];
             try {
-              const fetched = adapter.getItems();
+              const fetched = adapter.getItems({ isEnabled: enabledLookup(storage, srcId) });
               if (Array.isArray(fetched)) rawList = fetched;
             } catch {
               rawList = [];
@@ -676,6 +698,7 @@ export function createMonitorBackend(dependencies = {}) {
           }
 
           for (const [srcId, pushed] of [...pushedSources.entries()]) {
+            if (sourceIds && !sourceIds.has(srcId)) continue;
             if (pushed.signal?.aborted) {
               clearPushedSource(srcId);
               continue;
@@ -726,6 +749,7 @@ export function createMonitorBackend(dependencies = {}) {
           }
 
           for (const [srcId, bucket] of Object.entries(storage.externalItems || {})) {
+            if (sourceIds && !sourceIds.has(srcId)) continue;
             if (bySource.has(srcId)) continue;
             const itemsMap = new Map();
             for (const rawItem of bucket.items || []) {
@@ -796,7 +820,7 @@ export function createMonitorBackend(dependencies = {}) {
         async function writeStorage(data) {
           if (!currentCtx.storage || typeof currentCtx.storage.write !== 'function') return;
           try {
-            await currentCtx.storage.write(data);
+            await writeStorageOrThrow(data);
           } catch (error) {
             currentCtx.log?.('保存监控状态失败', error);
           }
@@ -809,9 +833,10 @@ export function createMonitorBackend(dependencies = {}) {
             throw err;
           }
           await currentCtx.storage.write(data);
+          externalState = { items: [], externalOverrides: data.externalOverrides, externalItems: data.externalItems };
         }
 
-        async function readStorage({ migrateLegacy = true } = {}) {
+        async function readStorage({ migrateLegacy = true, strict = false } = {}) {
           let storage;
           if (!currentCtx.storage || typeof currentCtx.storage.read !== 'function') {
             storage = normalizeStorage(null);
@@ -819,7 +844,8 @@ export function createMonitorBackend(dependencies = {}) {
             try {
               const doc = await currentCtx.storage.read();
               storage = normalizeStorage(doc);
-            } catch {
+            } catch (error) {
+              if (strict) throw error;
               storage = normalizeStorage(null);
             }
           }
@@ -864,9 +890,12 @@ export function createMonitorBackend(dependencies = {}) {
         function buildSummaryPayload(config, evaluated, storage, externalSources = []) {
           const channelInfo = readNotifyChannelInfo();
           const defaultProfile = resolveDefaultProfile(config, storage);
+          const hidden = new Set(storage.hiddenStageIds);
           return {
             ok: true,
             ...evaluated,
+            items: evaluated.items.map(item => ({ ...item, showOnStage: !hidden.has(item.id) })),
+            itemOrder: storage.itemOrder,
             display: config.display,
             subscription: {
               syncIntervalHours: config.subscription.syncIntervalHours,
@@ -921,11 +950,7 @@ export function createMonitorBackend(dependencies = {}) {
           for (let i = 0; i < storage.items.length; i++) {
             const item = storage.items[i];
             if (item.kind !== 'subscription' || !item.subscriptionUrl) continue;
-            if (idFilter) {
-              if (!idFilter.has(item.id)) continue;
-            } else if (!item.enabled) {
-              continue;
-            }
+            if (!item.enabled || (idFilter && !idFilter.has(item.id))) continue;
             if (!force) {
               const lastMs = item.subscription?.lastSyncAt ? Date.parse(item.subscription.lastSyncAt) : Number.NaN;
               if (Number.isFinite(lastMs) && nowMs - lastMs < intervalMs) {
@@ -1021,11 +1046,7 @@ export function createMonitorBackend(dependencies = {}) {
           for (let i = 0; i < storage.items.length; i++) {
             const item = storage.items[i];
             if (item.kind !== 'ai' || !item.aiProvider || !item.aiApiKey) continue;
-            if (idFilter) {
-              if (!idFilter.has(item.id)) continue;
-            } else if (!item.enabled) {
-              continue;
-            }
+            if (!item.enabled || (idFilter && !idFilter.has(item.id))) continue;
             if (!force) {
               const lastMs = item.ai?.lastSyncAt ? Date.parse(item.ai.lastSyncAt) : Number.NaN;
               if (Number.isFinite(lastMs) && nowMs - lastMs < intervalMs - toleranceMs) {
@@ -1175,8 +1196,19 @@ export function createMonitorBackend(dependencies = {}) {
           let changed = false;
           const results = [];
 
+          const sourceIds = new Set(targets.map(target => target.srcId));
+          const { mergedItems } = collectExternalItemsAndSources(storage, liveAdapters, sourceIds);
           for (const { srcId, entry, externalIds } of targets) {
-            for (const extId of externalIds) {
+            const items = mergedItems.filter(it => it.external?.sourceId === srcId);
+            const states = new Map(items.map(it => [it.external.externalId, it.enabled]));
+            const lookup = enabledLookup(storage, srcId);
+            const isEnabled = id => states.get(id) ?? lookup(id);
+            // Keep batch sync for fully enabled sources, including initial discovery.
+            const ids = externalIds[0] === null && items.some(it => !it.enabled)
+              ? items.filter(it => it.enabled).map(it => it.external.externalId)
+              : externalIds;
+            for (const extId of ids) {
+              if (extId !== null && !isEnabled(extId)) continue;
               if (!active || lifecycle.signal.aborted) break;
               const ctrl = new AbortController();
               let timedOut = false;
@@ -1189,7 +1221,7 @@ export function createMonitorBackend(dependencies = {}) {
 
               let res;
               try {
-                res = await entry.sync(extId, { signal: ctrl.signal, nowMs: now() });
+                res = await entry.sync(extId, { signal: ctrl.signal, nowMs: now(), isEnabled });
               } catch (err) {
                 res = {
                   ok: false,
@@ -1984,7 +2016,7 @@ export function createMonitorBackend(dependencies = {}) {
           const tone = report.failed === 0 ? 'success' : 'warn';
           const message =
             report.failed === 0
-              ? `已同步 ${report.synced} 个外部监控来源`
+              ? `已完成 ${report.synced} 次外部同步`
               : `外部监控同步完成：成功 ${report.synced}，失败 ${report.failed}`;
 
           return {
@@ -2022,7 +2054,7 @@ export function createMonitorBackend(dependencies = {}) {
             if (!remindRes.ok) {
               return { status: 400, body: { ok: false, error: remindRes.error } };
             }
-            const enabled = payload.enabled !== false;
+            const enabled = typeof payload.enabled === 'boolean' ? payload.enabled : found.enabled;
             storage.externalOverrides[targetId] = {
               enabled,
               notifyProfiles: notifyRes.value,
@@ -2033,6 +2065,7 @@ export function createMonitorBackend(dependencies = {}) {
             } catch (error) {
               return storageErrorResponse(error);
             }
+            publishEnabled(found, enabled);
             const config = readMonitorConfig(getSavedConfig());
             const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
             const evaluatedItem = evaluated.items.find(it => it.id === targetId) || null;
@@ -2120,7 +2153,7 @@ export function createMonitorBackend(dependencies = {}) {
           let syncNotice = '';
           let syncNoticePrefix = '订阅同步失败';
           if (
-            savedItem.kind === 'subscription' &&
+            savedItem.enabled && savedItem.kind === 'subscription' &&
             savedItem.subscriptionUrl &&
             (subUrlChanged || !savedItem.subscription) &&
             !isObject(payload.subscription)
@@ -2146,7 +2179,7 @@ export function createMonitorBackend(dependencies = {}) {
               syncNotice = fetchRes?.error || '初次同步失败';
             }
           } else if (
-            savedItem.kind === 'ai' &&
+            savedItem.enabled && savedItem.kind === 'ai' &&
             savedItem.aiProvider &&
             savedItem.aiApiKey &&
             (aiKeyOrProviderChanged || !savedItem.ai) &&
@@ -2198,6 +2231,56 @@ export function createMonitorBackend(dependencies = {}) {
           };
         }
 
+        async function updateStageSettings(update) {
+          if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
+          let storage;
+          try {
+            storage = await readStorage({ strict: true });
+          } catch (error) {
+            return storageErrorResponse(error);
+          }
+          const config = readMonitorConfig(getSavedConfig());
+          const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
+          const error = update(storage, new Set(evaluated.items.map(item => item.id)));
+          if (error) return error;
+          try {
+            await writeStorageOrThrow(storage);
+          } catch (error) {
+            return storageErrorResponse(error);
+          }
+          return {
+            status: 200,
+            body: { ok: true, summary: buildSummaryPayload(config, evaluated, storage, externalSources) },
+          };
+        }
+
+        function handleReorderItems(payload) {
+          const ids = payload?.ids;
+          if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string') || new Set(ids).size !== ids.length) {
+            return { status: 400, body: { ok: false, error: '监控项排序参数无效。' } };
+          }
+          return updateStageSettings((storage, current) => {
+            if (ids.length !== current.size || ids.some(id => !current.has(id))) {
+              return { status: 409, body: { ok: false, error: '监控项已变化，请刷新后重新排序。' } };
+            }
+            storage.itemOrder = ids;
+          });
+        }
+
+        function handleStageVisibility(payload) {
+          const { id, showOnStage } = payload ?? {};
+          if (typeof id !== 'string' || !id.trim() || typeof showOnStage !== 'boolean') {
+            return { status: 400, body: { ok: false, error: '请指定监控项和台前调度显示状态。' } };
+          }
+          return updateStageSettings((storage, current) => {
+            if (!current.has(id)) return { status: 404, body: { ok: false, error: '未找到对应的监控项。' } };
+            const hidden = new Set(storage.hiddenStageIds);
+            if (showOnStage) hidden.delete(id);
+            else hidden.add(id);
+            storage.hiddenStageIds = [...hidden];
+          });
+        }
+
         async function handleDeleteItem(payload) {
           if (!active) return { status: 503, body: { ok: false, error: '监控插件已停止。' } };
           if (!isObject(payload) || typeof payload.id !== 'string' || !payload.id.trim()) {
@@ -2205,6 +2288,7 @@ export function createMonitorBackend(dependencies = {}) {
           }
           const targetId = payload.id.trim();
           const storage = await readStorage();
+          removeStagePreferences(storage, id => id === targetId);
 
           if (isExternalItemId(targetId)) {
             const { mergedItems } = collectExternalItemsAndSources(storage);
@@ -2342,6 +2426,7 @@ export function createMonitorBackend(dependencies = {}) {
             } catch (error) {
               return storageErrorResponse(error);
             }
+            publishEnabled(found, payload.enabled);
             const config = readMonitorConfig(getSavedConfig());
             const { evaluated, externalSources } = evaluateCurrentMonitorState(config, storage);
             return {
@@ -2578,6 +2663,34 @@ export function createMonitorBackend(dependencies = {}) {
         );
 
         unregister.push(
+          ctx.route('POST', 'items/stage', async (req, res) => {
+            let payload;
+            try {
+              payload = await readPayload(req, { allowEmpty: false });
+            } catch {
+              reply(res, 400, { ok: false, error: '请求参数无效。' });
+              return;
+            }
+            const outcome = await enqueue(() => handleStageVisibility(payload));
+            reply(res, outcome.status, outcome.body);
+          }),
+        );
+
+        unregister.push(
+          ctx.route('POST', 'items/reorder', async (req, res) => {
+            let payload;
+            try {
+              payload = await readPayload(req, { allowEmpty: false });
+            } catch {
+              reply(res, 400, { ok: false, error: '请求参数无效。' });
+              return;
+            }
+            const outcome = await enqueue(() => handleReorderItems(payload));
+            reply(res, outcome.status, outcome.body);
+          }),
+        );
+
+        unregister.push(
           ctx.route('POST', 'items/toggle', async (req, res) => {
             let payload;
             try {
@@ -2774,6 +2887,17 @@ export function createMonitorBackend(dependencies = {}) {
             return;
           }
 
+          if (action === 'enabled') {
+            const { mergedItems } = collectExternalItemsAndSources(
+              externalState, queryExternalSources(), new Set([source.id]),
+            );
+            const states = new Map(mergedItems.map(item => [item.external.externalId, item.enabled]));
+            const id = envelope.externalId;
+            const enabled = states.get(id) ?? externalState.externalOverrides[makeExternalItemId(source.id, id)]?.enabled;
+            safeRespond(envelope, { ok: true, sourceId: source.id, states: Object.fromEntries(states), enabled, signal: lifecycle.signal });
+            return;
+          }
+
           const nowIso = new Date(now()).toISOString();
 
           if (action === 'replace') {
@@ -2841,8 +2965,11 @@ export function createMonitorBackend(dependencies = {}) {
               skipped,
             };
 
-            const needsStorageOrCheck =
-              typeof envelope.persist === 'boolean' || Boolean(prevEntry?.persist) || envelope.triggerCheck === true;
+            // Only a complete replacement can establish that an item was removed.
+            const replaced = !skipped.length && prevEntry &&
+              Array.from(prevEntry.itemsMap.keys()).some(id => !itemsMap.has(id));
+            const needsStorageOrCheck = replaced || typeof envelope.persist === 'boolean' ||
+              Boolean(prevEntry?.persist) || envelope.triggerCheck === true;
             if (!needsStorageOrCheck) {
               safeRespond(envelope, responsePayload);
               return;
@@ -2851,7 +2978,10 @@ export function createMonitorBackend(dependencies = {}) {
             void enqueue(async () => {
               if (!active) return;
               const storage = await readStorage();
-              let storageChanged = false;
+              const prefix = `${EXTERNAL_ID_PREFIX}${source.id}:`;
+              let storageChanged = !skipped.length && removeStagePreferences(
+                storage, id => id.startsWith(prefix) && !itemsMap.has(id),
+              );
               if (persist) {
                 if (itemsMap.size > 0) {
                   storage.externalItems[source.id] = {
@@ -3047,6 +3177,10 @@ export function createMonitorBackend(dependencies = {}) {
             void enqueue(async () => {
               if (!active) return;
               const storage = await readStorage();
+              const prefix = `${EXTERNAL_ID_PREFIX}${source.id}:`;
+              const preferencesChanged = removeStagePreferences(
+                storage, id => removeAll ? id.startsWith(prefix) : targetIds.has(id),
+              );
               let changed = false;
               const bucket = storage.externalItems?.[source.id];
               if (bucket) {
@@ -3089,7 +3223,7 @@ export function createMonitorBackend(dependencies = {}) {
                   }
                 }
               }
-              if (changed) {
+              if (changed || preferencesChanged) {
                 await writeStorage(storage);
               }
             }).then(
@@ -3107,6 +3241,8 @@ export function createMonitorBackend(dependencies = {}) {
           safeRespond(envelope, { ok: false, code: 'invalid-request', error: `不支持的操作类型：${action}` });
         };
 
+        const { externalOverrides, externalItems } = await readStorage();
+        externalState = { items: [], externalOverrides, externalItems };
         reportChannel.subscribe(handleReportEnvelope);
 
         try {
@@ -3120,9 +3256,7 @@ export function createMonitorBackend(dependencies = {}) {
           /* Ignore ready broadcast errors. */
         }
 
-        // Mount-time migration, check & schedule
         scheduleTimer();
-        void enqueue(() => readStorage({ migrateLegacy: true }));
         if (dependencies.autoCheckOnMount !== false) {
           const initialCfg = readMonitorConfig(getSavedConfig());
           void enqueue(() => runCheck({ forceAlerts: initialCfg.notify.enabled }));
