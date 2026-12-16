@@ -6,7 +6,7 @@ import { collect, commands } from './collect.mjs';
 export const manifest = {
   id: 'ext-server-monitor',
   name: '服务器监控',
-  version: '1.0.0-beta1',
+  version: '1.0.0',
   identifiers: [],
   permissions: ['data.storage'],
   prerequisites: [{ id: 'ext-monitor', name: '到期监控' }],
